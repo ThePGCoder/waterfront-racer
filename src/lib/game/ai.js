@@ -94,15 +94,31 @@ export class AICar {
     this.v = Math.max(0, this.v);
     this.throttle = this.v > prevV + 0.001 ? 1 : 0;
 
+    // hold the grid slot until the lights go out; sideways movement scales with
+    // speed (a car can't slide sideways while crawling)
     const prevOff = this.off;
-    this.off += (wantOff - this.off) * Math.min(1, dt * 2);
+    if (racing) {
+      const maxRate = 0.1 + this.v * 0.09; // m/s of lateral movement
+      const want = (wantOff - this.off) * 1.6;
+      this.off += Math.max(-maxRate, Math.min(maxRate, want)) * dt;
+    }
     this.dist += this.v * dt;
 
     T.pointAt(this.dist, this.off, this._p);
     this.x = this._p.x;
     this.z = this._p.z;
-    const sideVel = (this.off - prevOff) / Math.max(dt, 1e-4);
-    this.h = T.headingAt(this.dist) - Math.atan2(sideVel, Math.max(this.v, 1));
-    this.steer = Math.max(-0.4, Math.min(0.4, T.curvature[i] * 3 + sideVel * 0.05));
+    // heading = track tangent tilted by lateral velocity, then smoothed
+    const latVel = (this.off - prevOff) / Math.max(dt, 1e-4);
+    this._latVel = (this._latVel ?? 0) + (latVel - (this._latVel ?? 0)) * Math.min(1, dt * 8);
+    const headTarget = T.headingAt(this.dist) - Math.atan2(this._latVel, Math.max(this.v, 6));
+    if (!this._init) {
+      this.h = headTarget;
+      this._init = true;
+    } else {
+      let d = headTarget - this.h;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      this.h += d * Math.min(1, dt * 8);
+    }
+    this.steer += (Math.max(-0.4, Math.min(0.4, T.curvature[i] * 3)) - this.steer) * Math.min(1, dt * 6);
   }
 }

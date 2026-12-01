@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TRACK_WIDTH as W, SAMPLES, jq, JQ_ROT, onLand, pointInPoly, COASTLINE } from './track.js';
 import { mansardBuilding, bandedBrickBuilding, modernBlock } from './heritage.js';
+import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, makeSky } from './nature.js';
+import { buildFrankKitts, buildBPHouse } from './waterfront.js';
 
 // ---------- small helpers --------------------------------------------------
 function rng(seed) {
@@ -267,13 +269,11 @@ export function buildScenery(scene, T, year = 1996) {
   };
 
   // --- harbour & land -----------------------------------------------------
-  const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(12000, 12000),
-    new THREE.MeshStandardMaterial({ color: '#2f5566', roughness: 0.25, metalness: 0.1 })
-  );
-  water.rotation.x = -Math.PI / 2;
-  water.position.y = -1.6;
-  scene.add(water);
+  out.sky = makeSky(scene);
+  out.water = makeWater(scene, new THREE.Vector3(-160, 260, 120));
+  // rock armour along Frank Kitts Park and Oriental Bay (wharves keep vertical edges)
+  makeRockWall(scene, COASTLINE.slice(7, 11), rand, onLand);
+  makeRockWall(scene, COASTLINE.slice(19, 22), rand, onLand);
 
   const land = flatShape(COASTLINE, -0.06, new THREE.MeshStandardMaterial({ color: '#8f8c84', roughness: 1 }));
   scene.add(land);
@@ -316,7 +316,7 @@ export function buildScenery(scene, T, year = 1996) {
     [200, 290],
     jq(560, 8)
   ];
-  scene.add(flatShape(WATERFRONT, -0.04, Y.frankKitts ? grassMat : carparkMat));
+  scene.add(flatShape(WATERFRONT, -0.04, Y.frankKitts ? layer('#b8b1a4', 1) : carparkMat));
   scene.add(flatShape(T.loopPoly, -0.03, Y.frankKitts || T.id === 'original' ? innerGrass : innerCarpark));
   // Civic Square paving
   if (Y.civicSquare) {
@@ -584,6 +584,7 @@ export function buildScenery(scene, T, year = 1996) {
     });
   }
 
+  out.sceneryStart = scene.children.length; // everything after here is off-track scenery (audited in tests)
   // --- landmarks (approximate 1990s waterfront) ---------------------------
   const avoid = []; // {x,z,r} where procedural buildings must not go
   const lmMat = (c, r = 0.85, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
@@ -671,8 +672,10 @@ export function buildScenery(scene, T, year = 1996) {
       rg.scale(1, 0.45, 1);
       addMesh(rg, lmMat('#7a7b78', 0.6, 0.3), x, 8 + 4.1 * 0.45 * 0.5, z, ry);
     };
-    shed(108, 112, 0.05); // Shed 22
-    avoid.push({ x: 108, z: 112, r: 28 });
+    if (T.distTo(108, 112) > 40) {
+      shed(108, 112, 0.05); // Shed 22 (moved off the 1985–92 track)
+      avoid.push({ x: 108, z: 112, r: 28 });
+    }
     shed(-140, -380, 1.1, 50); // Queens Wharf sheds
     shed(-90, -420, 1.1, 40);
   }
@@ -744,6 +747,14 @@ export function buildScenery(scene, T, year = 1996) {
     addMesh(new THREE.ConeGeometry(16, 14, 4), lmMat('#7a6d62'), 640, 19, 40, Math.PI / 4);
   }
 
+  // Frank Kitts Park / carparks, BP House
+  {
+    const clear = (x, z, r) => T.distTo(x, z) > W / 2 + 2.5 + r;
+    const fk = buildFrankKitts(scene, year, rand, clear, onLand);
+    avoid.push(...fk.avoid);
+    avoid.push(buildBPHouse(scene, year));
+  }
+
   // CBD towers (1990s skyline, approximate)
   const towers = [
     Y.majestic && { x: -430, z: -170, w: 30, d: 30, h: 116, c: '#8796a0', glass: true }, // Majestic Centre (1991)
@@ -775,7 +786,10 @@ export function buildScenery(scene, T, year = 1996) {
       const x = jx * Math.cos(-jqRot) - jz * Math.sin(-jqRot);
       const z = jx * Math.sin(-jqRot) + jz * Math.cos(-jqRot);
       if (!onLand(x, z)) continue;
-      if (T.distTo(x, z) < 24) continue;
+      const w = 14 + rand() * 12;
+      const d = 14 + rand() * 12;
+      // whole footprint (half-diagonal) must clear the barriers + footpath
+      if (T.distTo(x, z) < W / 2 + 6 + Math.hypot(w, d) / 2) continue;
       if (pointInPoly(x, z, T.loopPoly)) continue;
       if (z < -240 && x > -200) continue; // open wharf area
       // nothing between Jervois Quay and the harbour (waterfront strip)
@@ -789,8 +803,6 @@ export function buildScenery(scene, T, year = 1996) {
       if (dist > 1300) continue;
       let h = 7 + rand() * 12 + cbd * cbd * (20 + rand() * 55);
       if (dist > 800) h *= 0.6;
-      const w = 14 + rand() * 12;
-      const d = 14 + rand() * 12;
       const glass = cbd > 0.4 && rand() < 0.45;
       const color = glass
         ? pick(PALETTE_GLASS)
@@ -821,39 +833,21 @@ export function buildScenery(scene, T, year = 1996) {
     geos.forEach((g) => g.dispose());
   }
 
-  // --- trees (pōhutukawa in Frank Kitts Park, along Cable St) --------------
+  // --- street trees along Cable St ---------------------------------------------
   {
     const spots = [];
-    for (let k = 0; k < 1400 && spots.length < 170; k++) {
-      const x = -40 + rand() * 200;
-      const z = -240 + rand() * 330;
-      if (!Y.frankKitts || !onLand(x, z) || !pointInPoly(x, z, WATERFRONT)) continue;
-      if (T.distTo(x, z) < 11) continue;
-      spots.push([x, z, 0.8 + rand() * 0.6]);
-    }
-    for (let d = 0; d < T.length; d += 22) {
+    for (let d = 0; d < T.length; d += 20) {
       const i = Math.floor(d / T.ds);
       const p = T.samples[i];
       if (p.z < 250) continue; // Cable St only
       const n = T.normals[i];
-      const lat = -(W / 2 + 4.5);
-      spots.push([p.x + n.x * lat, p.z + n.z * lat, 0.7]);
+      for (const lat of [-(W / 2 + 8), W / 2 + 8]) {
+        const x = p.x + n.x * lat;
+        const z = p.z + n.z * lat;
+        if (T.distTo(x, z) > W / 2 + 7 && !pointInPoly(x, z, T.loopPoly)) spots.push([x, z, 0.85 + rand() * 0.25]);
+      }
     }
-    const trunkG = new THREE.CylinderGeometry(0.35, 0.5, 3, 6);
-    const crownG = new THREE.IcosahedronGeometry(3.2, 0);
-    const trunks = new THREE.InstancedMesh(trunkG, lmMat('#5a4636'), spots.length);
-    const crowns = new THREE.InstancedMesh(crownG, new THREE.MeshStandardMaterial({ color: '#3f6b35', flatShading: true }), spots.length);
-    const m4 = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const sc = new THREE.Vector3();
-    spots.forEach(([x, z, s], k) => {
-      m4.compose(new THREE.Vector3(x, 1.5 * s, z), q, sc.set(s, s, s));
-      trunks.setMatrixAt(k, m4);
-      m4.compose(new THREE.Vector3(x, 4.2 * s, z), q, sc.set(s * 1.3, s * 0.85, s * 1.3));
-      crowns.setMatrixAt(k, m4);
-    });
-    crowns.castShadow = trunks.castShadow = true;
-    scene.add(trunks, crowns);
+    plantTrees(scene, spots, [streetTreeGeometry, streetTreeGeometry], rand);
   }
 
   // --- street lights along the circuit ------------------------------------
@@ -917,5 +911,6 @@ export function buildScenery(scene, T, year = 1996) {
     hill(-2600, -3400, 1600, 400, 12);
   }
 
+  out.sceneryEnd = scene.children.length;
   return out;
 }

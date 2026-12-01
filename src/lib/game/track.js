@@ -317,10 +317,12 @@ export class Track {
     const fi = f / this.ds;
     const i0 = Math.floor(fi) % SAMPLES;
     const i1 = (i0 + 1) % SAMPLES;
-    out.lerpVectors(this.samples[i0], this.samples[i1], fi - Math.floor(fi));
-    const n = this.normals[i0];
-    out.x += n.x * off;
-    out.z += n.z * off;
+    const t = fi - Math.floor(fi);
+    out.lerpVectors(this.samples[i0], this.samples[i1], t);
+    const n0 = this.normals[i0];
+    const n1 = this.normals[i1];
+    out.x += (n0.x + (n1.x - n0.x) * t) * off;
+    out.z += (n0.z + (n1.z - n0.z) * t) * off;
     return out;
   }
 

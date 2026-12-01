@@ -21,6 +21,9 @@ export class Game {
     this.keys = new Set();
     this.camMode = 0;
     this.muted = false;
+    // mouse look: yaw/pitch offsets around the car, zoom distance
+    this.look = { yaw: 0, pitch: 0, zoom: 1, dragging: false, idle: 99, lx: 0, ly: 0 };
+    this.shakeAmp = 0;
     this.T = new Track(layoutForYear(year));
 
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true }));
@@ -32,7 +35,7 @@ export class Game {
 
     const scene = (this.scene = new THREE.Scene());
     scene.background = new THREE.Color('#a9c4d6');
-    scene.fog = new THREE.Fog('#b4c9d6', 350, 2800);
+    scene.fog = new THREE.Fog('#c6d8e3', 400, 3200);
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
 
     scene.add(new THREE.HemisphereLight('#dce9f5', '#5f5a4c', 1.25));
@@ -51,6 +54,10 @@ export class Game {
 
     const world = buildScenery(scene, this.T, year);
     this.gantryLights = world.gantryLights;
+    this.water = world.water;
+    this.sky = world.sky;
+    this.sceneryStart = world.sceneryStart;
+    this.sceneryEnd = world.sceneryEnd;
 
     // cars: player gets the lead livery of their model, AI gets the rest
     this.playerLivery = LIVERIES.find((l) => l.model === model);
@@ -128,6 +135,47 @@ export class Game {
     this._ku = (e) => this.keys.delete(e.key.toLowerCase());
     window.addEventListener('keydown', this._kd);
     window.addEventListener('keyup', this._ku);
+
+    // drag (any mouse button) to orbit, wheel to zoom, double-click to recentre
+    const L = this.look;
+    this._pd = (e) => {
+      L.dragging = true;
+      L.lx = e.clientX;
+      L.ly = e.clientY;
+      this.canvas.setPointerCapture?.(e.pointerId);
+      this.audio?.resume();
+    };
+    this._pm = (e) => {
+      if (!L.dragging) return;
+      L.yaw -= (e.clientX - L.lx) * 0.006;
+      L.pitch = Math.max(-0.25, Math.min(1.2, L.pitch + (e.clientY - L.ly) * 0.004));
+      L.lx = e.clientX;
+      L.ly = e.clientY;
+      L.idle = 0;
+    };
+    this._pu = () => {
+      L.dragging = false;
+      L.idle = 0;
+    };
+    this._wh = (e) => {
+      e.preventDefault();
+      L.zoom = Math.max(0.55, Math.min(3, L.zoom * (e.deltaY > 0 ? 1.1 : 0.9)));
+    };
+    this._dbl = () => {
+      L.yaw = 0;
+      L.pitch = 0;
+      L.zoom = 1;
+    };
+    this._ctx = (e) => e.preventDefault();
+    const c = this.canvas;
+    c.addEventListener('pointerdown', this._pd);
+    c.addEventListener('pointermove', this._pm);
+    c.addEventListener('pointerup', this._pu);
+    c.addEventListener('pointercancel', this._pu);
+    c.addEventListener('wheel', this._wh, { passive: false });
+    c.addEventListener('dblclick', this._dbl);
+    c.addEventListener('contextmenu', this._ctx);
+    c.style.touchAction = 'none';
   }
 
   _input() {
@@ -193,7 +241,7 @@ export class Game {
       ...this.ais.map((a) => ({ dist: a.dist, off: a.off, v: a.v }))
     ];
     this.ais.forEach((ai, k) => ai.update(dt, racing, cars.filter((_, j) => j !== k + 1)));
-    this._collisions();
+    this._collisions(dt);
 
     // laps & timing
     if (racing) this.raceTime += dt;
@@ -233,6 +281,7 @@ export class Game {
     });
 
     this._updateCamera(dt);
+    if (this.water) this.water.material.uniforms.time.value += dt * 0.5;
 
     this.audio?.update(dt, {
       player: {
@@ -249,6 +298,7 @@ export class Game {
 
     this.sun.position.set(this.player.x, 0, this.player.z).add(this.sunOffset);
     this.sun.target.position.set(this.player.x, 0, this.player.z);
+    this.sky?.position.copy(this.camera.position);
 
     this.hudTimer -= dt;
     if (this.hudTimer <= 0) {
@@ -257,7 +307,7 @@ export class Game {
     }
   }
 
-  _collisions() {
+  _collisions(dt) {
     const P = this.player;
     const R = 2.1;
     for (const ai of this.ais) {
@@ -283,14 +333,16 @@ export class Game {
         }
       }
     }
+    // AI vs AI: the car behind matches speed and eases sideways — no position jumps
     for (let a = 0; a < this.ais.length; a++)
       for (let b = a + 1; b < this.ais.length; b++) {
         const A = this.ais[a];
         const B = this.ais[b];
-        if (Math.hypot(A.x - B.x, A.z - B.z) < 4) {
+        if (Math.hypot(A.x - B.x, A.z - B.z) < 4.6) {
           const back = A.dist < B.dist ? A : B;
-          back.v *= 0.98;
-          back.dist -= 0.05;
+          const front = back === A ? B : A;
+          back.v = Math.min(back.v, front.v * 0.995);
+          back.off += Math.sign(back.off - front.off || 1) * dt * Math.min(1.5, 0.1 + back.v * 0.06);
         }
       }
   }
@@ -301,24 +353,48 @@ export class Game {
 
   _updateCamera(dt) {
     const P = this.player;
-    const fx = Math.sin(P.h);
-    const fz = Math.cos(P.h);
+    const L = this.look;
     const cam = this.camera;
+    // released: drift back behind the car after a moment
+    L.idle += dt;
+    if (!L.dragging && L.idle > 1.2) {
+      const k = 1 - Math.exp(-dt * 2.5);
+      L.yaw -= Math.atan2(Math.sin(L.yaw), Math.cos(L.yaw)) * k;
+      L.pitch -= L.pitch * k;
+    }
+    // impact shake decays smoothly
+    if (P.lastHit > 3) this.shakeAmp = Math.max(this.shakeAmp, Math.min(0.35, P.lastHit * 0.02));
+    this.shakeAmp *= Math.exp(-dt * 7);
+
+    const h = P.h + L.yaw;
+    const fx = Math.sin(h);
+    const fz = Math.cos(h);
     if (!this._camPos) this._camPos = new THREE.Vector3(P.x - fx * 9, 4, P.z - fz * 9);
-    const shake = P.lastHit > 2 ? Math.min(0.6, P.lastHit * 0.04) : 0;
     let look;
-    if (this.camMode === 0) {
-      this._camPos.lerp(new THREE.Vector3(P.x - fx * 8.5, 3.3, P.z - fz * 8.5), 1 - Math.exp(-dt * 7));
-      look = new THREE.Vector3(P.x + fx * 5, 1.1, P.z + fz * 5);
-    } else if (this.camMode === 1) {
-      this._camPos.set(P.x + fx * 0.2, 1.22, P.z + fz * 0.2);
-      look = new THREE.Vector3(P.x + fx * 20, 1.0, P.z + fz * 20);
+    if (this.camMode === 1) {
+      // bonnet cam: mouse looks around from the driver's seat
+      this._camPos.set(P.x + Math.sin(P.h) * 0.2, 1.18, P.z + Math.cos(P.h) * 0.2);
+      look = new THREE.Vector3(P.x + fx * 20, 1.0 - L.pitch * 8, P.z + fz * 20);
     } else {
-      this._camPos.lerp(new THREE.Vector3(P.x - fx * 30 + 25, 45, P.z - fz * 30 + 25), 1 - Math.exp(-dt * 2));
-      look = new THREE.Vector3(P.x + fx * 10, 0, P.z + fz * 10);
+      const heli = this.camMode === 2;
+      const dist = (heli ? 48 : 8.2) * L.zoom;
+      const el = (heli ? 0.85 : 0.33) + L.pitch;
+      const desired = new THREE.Vector3(
+        P.x - fx * Math.cos(el) * dist,
+        Math.max(0.8, Math.sin(el) * dist + 0.8),
+        P.z - fz * Math.cos(el) * dist
+      );
+      // follow tightly while orbiting so the drag feels direct
+      const rate = L.dragging || L.idle < 0.3 ? 20 : heli ? 2.5 : 7;
+      this._camPos.lerp(desired, 1 - Math.exp(-dt * rate));
+      look = new THREE.Vector3(P.x + Math.sin(P.h) * (heli ? 8 : 3), 1.0, P.z + Math.cos(P.h) * (heli ? 8 : 3));
     }
     cam.position.copy(this._camPos);
-    if (shake) cam.position.add(new THREE.Vector3((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake, 0));
+    if (this.shakeAmp > 0.01) {
+      const t = performance.now() * 0.05;
+      cam.position.x += Math.sin(t * 1.7) * this.shakeAmp;
+      cam.position.y += Math.sin(t * 2.3) * this.shakeAmp * 0.6;
+    }
     cam.lookAt(look);
     const fov = this.camMode === 1 ? 72 : 62 + Math.min(10, Math.abs(P.speed) * 0.12);
     if (Math.abs(cam.fov - fov) > 0.1) {
@@ -376,6 +452,14 @@ export class Game {
     window.removeEventListener('resize', this._resize);
     window.removeEventListener('keydown', this._kd);
     window.removeEventListener('keyup', this._ku);
+    const c = this.canvas;
+    c.removeEventListener('pointerdown', this._pd);
+    c.removeEventListener('pointermove', this._pm);
+    c.removeEventListener('pointerup', this._pu);
+    c.removeEventListener('pointercancel', this._pu);
+    c.removeEventListener('wheel', this._wh);
+    c.removeEventListener('dblclick', this._dbl);
+    c.removeEventListener('contextmenu', this._ctx);
     this.audio?.close();
     this.scene.traverse((o) => {
       o.geometry?.dispose();

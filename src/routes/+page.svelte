@@ -240,7 +240,8 @@
     <button class="go" onclick={startRace}>RACE ▶</button>
     <p class="keys">
       <kbd>W</kbd>/<kbd>↑</kbd> throttle · <kbd>S</kbd>/<kbd>↓</kbd> brake · <kbd>A</kbd><kbd>D</kbd> steer ·
-      <kbd>Space</kbd> handbrake · <kbd>C</kbd> camera · <kbd>R</kbd> reset · <kbd>M</kbd> mute · <kbd>Esc</kbd> menu
+      <kbd>Space</kbd> handbrake · <kbd>C</kbd> camera · <kbd>R</kbd> reset · <kbd>M</kbd> mute · <kbd>Esc</kbd> menu<br />
+      Mouse: drag to look around · wheel to zoom · double-click to recentre
     </p>
   </div>
 {/if}
