@@ -116,78 +116,111 @@ function prism(width, height, depth, mat) {
   return new THREE.Mesh(g, mat);
 }
 
+/** Hipped frustum: base W×D at y=0, top (W-2i)×(D-2i) at y=H, closed on top. */
+function hipGeometry(W, D, H, inset) {
+  const b = [[-W / 2, -D / 2], [W / 2, -D / 2], [W / 2, D / 2], [-W / 2, D / 2]];
+  const t = [[-W / 2 + inset, -D / 2 + inset], [W / 2 - inset, -D / 2 + inset], [W / 2 - inset, D / 2 - inset], [-W / 2 + inset, D / 2 - inset]];
+  const pos = [];
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    // outward-facing (counter-clockwise seen from outside)
+    pos.push(b[i][0], 0, b[i][1], t[j][0], H, t[j][1], b[j][0], 0, b[j][1]);
+    pos.push(b[i][0], 0, b[i][1], t[i][0], H, t[i][1], t[j][0], H, t[j][1]);
+  }
+  pos.push(t[0][0], H, t[0][1], t[2][0], H, t[2][1], t[1][0], H, t[1][1]);
+  pos.push(t[0][0], H, t[0][1], t[3][0], H, t[3][1], t[2][0], H, t[2][1]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Cornice ring + parapet all the way round a W×D block at height y. */
+function crown(g, W, D, y, mat, { over = 0.6, thick = 0.8, parapet = 0 } = {}) {
+  const c = new THREE.Mesh(new THREE.BoxGeometry(W + over * 2, thick, D + over * 2), mat);
+  c.position.y = y + thick / 2;
+  g.add(c);
+  if (parapet > 0)
+    for (const [w, d, x, z] of [
+      [W, 0.45, 0, D / 2 - 0.2],
+      [W, 0.45, 0, -D / 2 + 0.2],
+      [0.45, D, W / 2 - 0.2, 0],
+      [0.45, D, -W / 2 + 0.2, 0]
+    ]) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(w, parapet, d), mat);
+      p.position.set(x, y + thick + parapet / 2, z);
+      g.add(p);
+    }
+}
+
 /**
- * Stone office with a blue mansard roof and two rows of dormers.
- * Local +z faces the street. Returns a Group sitting on y=0.
+ * Stone office with a blue hipped mansard roof and dormers (the Bond Store).
+ * Built at its real footprint len × dep (local x × z), +z towards the street; windows on all four sides.
  */
-export function mansardBuilding({ cols = 9, floors = 4 } = {}) {
-  const W = cols * 3.6;
+export function mansardBuilding({ len, dep = 18, floors = 4, cols } = {}) {
+  const W = len ?? (cols ?? 9) * 3.6;
+  const Dp = dep;
+  const fc = Math.max(2, Math.round(W / 3.6));
+  const sc = Math.max(2, Math.round(Dp / 3.6));
   const H = floors * 3.8;
-  const Dp = 18;
   const g = new THREE.Group();
   const stone = new THREE.MeshStandardMaterial({ color: '#e6dfcc', roughness: 0.9 });
-  const front = new THREE.MeshStandardMaterial({ map: stoneFacade(cols, floors), roughness: 0.85 });
-  const side = front.clone();
-  side.map = stoneFacade(5, floors);
-  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, Dp), [side, side, stone, stone, front, stone]);
+  const front = new THREE.MeshStandardMaterial({ map: stoneFacade(fc, floors), roughness: 0.85 });
+  const side = new THREE.MeshStandardMaterial({ map: stoneFacade(sc, floors), roughness: 0.85 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, Dp), [side, side, stone, stone, front, front]);
   body.position.y = H / 2;
   g.add(body);
+  crown(g, W, Dp, H - 0.2, stone, { over: 0.6, thick: 0.8 });
 
-  // cornice
-  const cornice = new THREE.Mesh(new THREE.BoxGeometry(W + 1, 0.8, 1.2), stone);
-  cornice.position.set(0, H + 0.2, Dp / 2);
-  g.add(cornice);
-
-  // mansard: trapezoid profile extruded along the frontage
+  // hipped mansard on all four sides
   const MH = 6.5;
-  const inset = 2.6;
-  const prof = new THREE.Shape();
-  prof.moveTo(-Dp / 2, 0);
-  prof.lineTo(Dp / 2, 0);
-  prof.lineTo(Dp / 2 - inset, MH);
-  prof.lineTo(-Dp / 2 + inset, MH);
-  prof.closePath();
-  const roofG = new THREE.ExtrudeGeometry(prof, { depth: W, bevelEnabled: false });
-  roofG.translate(0, 0, -W / 2);
-  roofG.rotateY(Math.PI / 2);
+  const inset = Math.min(2.6, Dp / 3);
   const slate = new THREE.MeshStandardMaterial({ color: '#4a6c9e', roughness: 0.55, metalness: 0.25 });
-  const roof = new THREE.Mesh(roofG, slate);
+  const roof = new THREE.Mesh(hipGeometry(W, Dp, MH, inset), slate);
   roof.position.y = H + 0.6;
   g.add(roof);
 
-  // dormers on the street slope (two rows like the photo)
+  // dormers: two rows on the long slopes, one row on the ends
   const white = new THREE.MeshStandardMaterial({ color: '#f4f1e8', roughness: 0.7 });
   const win = new THREE.MeshStandardMaterial({ color: '#2b3440', roughness: 0.2, metalness: 0.5 });
   const slope = inset / MH;
-  for (const [row, count] of [
-    [0, cols],
-    [1, Math.max(3, cols - 3)]
-  ]) {
-    const yLocal = 1.0 + row * 3.0;
-    const zFace = Dp / 2 - slope * yLocal;
-    for (let k = 0; k < count; k++) {
-      const x = (k - (count - 1) / 2) * (W / cols) * (row ? 1.15 : 1);
-      const d = new THREE.Group();
-      const box = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.0, 1.6), white);
-      box.position.y = 1.0;
-      d.add(box);
-      const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.3), win);
-      pane.position.set(0, 1.0, 0.81);
-      d.add(pane);
-      const cap = prism(1.6, 0.9, 2.1, white);
-      cap.rotation.y = Math.PI / 2;
-      cap.position.y = 2.0;
-      d.add(cap);
-      d.position.set(x, H + 0.6 + yLocal - 0.6, zFace - 0.4);
-      g.add(d);
+  const dormer = () => {
+    const d = new THREE.Group();
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.0, 1.6), white);
+    box.position.y = 1.0;
+    d.add(box);
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.3), win);
+    pane.position.set(0, 1.0, 0.81);
+    d.add(pane);
+    const cap = prism(1.6, 0.9, 2.1, white);
+    cap.rotation.y = Math.PI / 2;
+    cap.position.y = 2.0;
+    d.add(cap);
+    return d;
+  };
+  for (const face of [0, 1, 2, 3]) {
+    const along = face < 2 ? W : Dp; // length of this slope's eave
+    const half = face < 2 ? Dp / 2 : W / 2; // distance from centre to this eave
+    const rows = face < 2 ? [[0, fc], [1, Math.max(2, fc - 3)]] : [[0, Math.max(1, sc - 2)]];
+    for (const [row, count] of rows) {
+      const yLocal = 1.0 + row * 3.0;
+      const off = half - slope * yLocal - 0.4;
+      const usable = along - 2 * (inset + 1.2);
+      for (let k = 0; k < count; k++) {
+        const t = count === 1 ? 0 : (k / (count - 1) - 0.5) * usable;
+        const d = dormer();
+        d.rotation.y = [0, Math.PI, Math.PI / 2, -Math.PI / 2][face];
+        const [x, z] = [[t, off], [t, -off], [off, t], [-off, t]][face];
+        d.position.set(x, H + yLocal, z);
+        g.add(d);
+      }
     }
   }
-  // central pediment
-  const ped = prism(9, 2.6, 0.8, white);
+  // central pediment on the street front
+  const ped = prism(Math.min(9, W / 3), 2.6, 0.8, white);
   ped.rotation.y = Math.PI / 2;
   ped.position.set(0, H + 0.8, Dp / 2 + 0.2);
   g.add(ped);
-  // flagpole
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 6), white);
   pole.position.set(0, H + MH + 3.5, 0);
   g.add(pole);
@@ -199,40 +232,38 @@ export function mansardBuilding({ cols = 9, floors = 4 } = {}) {
     }
   });
   g.userData.width = W;
+  g.userData.depth = Dp;
   return g;
 }
 
-/** Banded red-brick block with projecting oriel bays and a cornice. */
-export function bandedBrickBuilding({ cols = 7, floors = 6 } = {}) {
-  const W = cols * 3.5;
+/** Banded red-brick block with oriel bays, built at its real footprint; brick and windows on all sides. */
+export function bandedBrickBuilding({ len, dep = 16, floors = 6, cols } = {}) {
+  const W = len ?? (cols ?? 7) * 3.5;
+  const Dp = dep;
+  const fc = Math.max(2, Math.round(W / 3.5));
+  const sc = Math.max(2, Math.round(Dp / 3.5));
   const H = floors * 3.6;
-  const Dp = 16;
   const g = new THREE.Group();
-  const brick = new THREE.MeshStandardMaterial({ map: brickFacade(cols, floors), roughness: 0.9 });
-  const brickSide = brick.clone();
-  brickSide.map = brickFacade(4, floors);
+  const brick = new THREE.MeshStandardMaterial({ map: brickFacade(fc, floors), roughness: 0.9 });
+  const brickSide = new THREE.MeshStandardMaterial({ map: brickFacade(sc, floors), roughness: 0.9 });
   const plain = new THREE.MeshStandardMaterial({ color: '#8e3f30', roughness: 0.9 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, Dp), [brickSide, brickSide, plain, plain, brick, plain]);
+  const roofMat = new THREE.MeshStandardMaterial({ color: '#6f6a62', roughness: 0.95 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, Dp), [brickSide, brickSide, roofMat, plain, brick, brick]);
   body.position.y = H / 2;
   g.add(body);
 
-  // oriel bay windows on floors 2..n
+  // oriel bay windows on the street front
   const bayMat = new THREE.MeshStandardMaterial({ map: brickFacade(1, floors - 1), roughness: 0.85 });
   const bayW = 3.2;
-  for (const c of [1, Math.floor(cols / 2), cols - 2]) {
+  const bays = fc >= 6 ? [1, Math.floor(fc / 2), fc - 2] : [Math.floor(fc / 2)];
+  for (const c of bays) {
     const bay = new THREE.Mesh(new THREE.BoxGeometry(bayW, H - 3.6, 1.1), [plain, plain, plain, plain, bayMat, plain]);
-    bay.position.set((c - (cols - 1) / 2) * 3.5, 3.6 + (H - 3.6) / 2, Dp / 2 + 0.55);
+    bay.position.set((c - (fc - 1) / 2) * (W / fc), 3.6 + (H - 3.6) / 2, Dp / 2 + 0.55);
     g.add(bay);
   }
-  // cornice + parapet
   const stone = new THREE.MeshStandardMaterial({ color: '#efe9dc', roughness: 0.8 });
-  const cornice = new THREE.Mesh(new THREE.BoxGeometry(W + 1.2, 0.9, 1.6), stone);
-  cornice.position.set(0, H, Dp / 2);
-  g.add(cornice);
-  const parapet = new THREE.Mesh(new THREE.BoxGeometry(W, 1.4, 0.5), stone);
-  parapet.position.set(0, H + 1.1, Dp / 2 - 0.2);
-  g.add(parapet);
-  // ground floor shopfront awnings
+  crown(g, W, Dp, H - 0.45, stone, { over: 0.6, thick: 0.9, parapet: 1.2 });
+  // ground floor shopfront awning
   const awn = new THREE.Mesh(new THREE.BoxGeometry(W, 0.25, 2.4), new THREE.MeshStandardMaterial({ color: '#3a3f2c' }));
   awn.position.set(0, 3.4, Dp / 2 + 1.2);
   g.add(awn);
@@ -244,6 +275,7 @@ export function bandedBrickBuilding({ cols = 7, floors = 6 } = {}) {
     }
   });
   g.userData.width = W;
+  g.userData.depth = Dp;
   return g;
 }
 

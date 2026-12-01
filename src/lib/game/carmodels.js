@@ -135,6 +135,8 @@ function prepare(id, src, scene) {
     uv[i * 2 + 1] = P.getY(i);
   }
   paintAll.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  // white vertex colours: crash scuffs darken them (damage.js)
+  paintAll.setAttribute('color', new THREE.BufferAttribute(new Float32Array(P.count * 3).fill(1), 3));
   const sides = splitTris(paintAll, (x) => (x >= 0 ? 'L' : 'R'));
 
   // wheels: split every wheel part by corner, centre each corner on its tyre
@@ -219,7 +221,7 @@ function planTexture(livery, model, bounds) {
 }
 
 function paintMaterial(sideTex, plan, doubleSided) {
-  const m = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.25, metalness: 0.3, side: doubleSided ? THREE.DoubleSide : THREE.FrontSide });
+  const m = new THREE.MeshStandardMaterial({ map: sideTex, vertexColors: true, roughness: 0.25, metalness: 0.3, side: doubleSided ? THREE.DoubleSide : THREE.FrontSide });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uPlan = { value: plan.tex };
     sh.uniforms.uPlanO = { value: plan.origin };
@@ -267,6 +269,7 @@ export function makeCar(liveryOrId) {
   for (const [side, geo] of tpl.sides) {
     const m = new THREE.Mesh(geo, mats[side]);
     m.castShadow = true;
+    m.userData.paint = true;
     car.add(m);
   }
   for (const r of tpl.rest) {

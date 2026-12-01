@@ -8,6 +8,11 @@ import { makeCar } from './carmodels.js';
 import { AICar } from './ai.js';
 import { AudioEngine } from './audio.js';
 import { Track, layoutForYear, SAMPLES } from './track.js';
+import { DamageFX, makeDeformable, repair } from './damage.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 export const LAPS = 3;
 const GRID_SLOT = (k) => ({ dist: -10 - k * 8, off: k % 2 ? 3 : -3 });
@@ -36,7 +41,8 @@ export class Game {
 
     const scene = (this.scene = new THREE.Scene());
     scene.background = new THREE.Color('#a9c4d6');
-    scene.fog = new THREE.Fog('#c6d8e3', 400, 3200);
+    // aerial perspective: distant hills and the far side of the harbour fade into haze
+    scene.fog = new THREE.Fog('#c3d4de', 500, 4200);
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
 
     scene.add(new THREE.HemisphereLight('#dce9f5', '#5f5a4c', 1.25));
@@ -72,6 +78,20 @@ export class Game {
       return m;
     });
 
+    for (const m of [this.playerMesh, ...this.aiMeshes]) makeDeformable(m);
+    this.fx = new DamageFX(scene);
+    this.crowd = world.crowd;
+
+    // ambient occlusion: contact shading under cars, at the foot of walls and buildings (O toggles)
+    this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(1, 1, { samples: 4, type: THREE.HalfFloatType }));
+    this.composer.addPass(new RenderPass(scene, this.camera));
+    this.ao = new GTAOPass(scene, this.camera, 1, 1);
+    this.ao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.2, samples: 12 });
+    this.ao.blendIntensity = 0.9;
+    this.composer.addPass(this.ao);
+    this.composer.addPass(new OutputPass());
+    this.useAO = true;
+
     this.resetRace();
     this._bindInput();
     this._resize = () => this.resize();
@@ -92,6 +112,7 @@ export class Game {
   // ---------------------------------------------------------------- race ---
   resetRace() {
     const T = this.T;
+    for (const m of [this.playerMesh, ...(this.aiMeshes ?? [])]) if (m) repair(m);
     // player in PLAYER_SLOT, AI fill the others in livery order
     const order = [0, 1, 2, 3, 4, 5];
     const ps = GRID_SLOT(PLAYER_SLOT);
@@ -131,6 +152,7 @@ export class Game {
       if (k === 'r') this.player.resetToTrack();
       if (k === 'enter' && this.state === 'finished') this.resetRace();
       if (k === 'm') this.toggleMute();
+      if (k === 'o') this.useAO = !this.useAO;
       this.audio?.resume();
     };
     this._ku = (e) => this.keys.delete(e.key.toLowerCase());
@@ -160,7 +182,7 @@ export class Game {
     };
     this._wh = (e) => {
       e.preventDefault();
-      L.zoom = Math.max(0.55, Math.min(3, L.zoom * (e.deltaY > 0 ? 1.1 : 0.9)));
+      L.zoom = Math.max(0.5, Math.min(14, L.zoom * (e.deltaY > 0 ? 1.12 : 0.89)));
     };
     this._dbl = () => {
       L.yaw = 0;
@@ -208,7 +230,8 @@ export class Game {
     this._raf = requestAnimationFrame(this._loop);
     const dt = Math.min(this.clock.getDelta(), 1 / 30);
     this.step(dt);
-    this.renderer.render(this.scene, this.camera);
+    if (this.useAO) this.composer.render(dt);
+    else this.renderer.render(this.scene, this.camera);
   };
 
   step(dt) {
@@ -281,7 +304,29 @@ export class Game {
       animateWheels(m, ai.v, ai.steer, dt);
     });
 
+    // crash damage
+    const im = this.player.impact;
+    if (im) {
+      const pt = new THREE.Vector3(this.player.x + im.nx * 0.95, 0.55, this.player.z + im.nz * 0.95);
+      this.fx.hit(pm, pt, new THREE.Vector3(-im.nx, 0, -im.nz), im.speed);
+      this.player.impact = null;
+    }
+    this.player.damage = pm.userData.damage ?? 0;
+    this.ais.forEach((ai, k) => (ai.damage = this.aiMeshes[k].userData.damage ?? 0));
+    this.fx.setViewport(this.renderer.domElement.height, this.camera.fov);
+    this.fx.update(dt, [pm, ...this.aiMeshes]);
+    if (this.crowd) this.crowd.time.value += dt;
+
     this._updateCamera(dt);
+    // shadows cover more ground when the camera is pulled back
+    const ext = 90 * Math.max(1, Math.min(4, this.look.zoom * (this.camMode === 2 ? 2 : 0.8)));
+    const sc = this.sun.shadow.camera;
+    if (Math.abs(sc.right - ext) > 1) {
+      sc.left = sc.bottom = -ext;
+      sc.right = sc.top = ext;
+      sc.far = 400 + ext * 2;
+      sc.updateProjectionMatrix();
+    }
     if (this.water) this.water.material.uniforms.time.value += dt * 0.5;
 
     this.audio?.update(dt, {
@@ -328,6 +373,10 @@ export class Game {
           P.vx -= nx * rel * 1.2;
           P.vz -= nz * rel * 1.2;
           P.lastHit = Math.max(P.lastHit, Math.abs(rel));
+          const k = this.ais.indexOf(ai);
+          const mid = new THREE.Vector3((P.x + ai.x) / 2, 0.55, (P.z + ai.z) / 2);
+          this.fx.hit(this.playerMesh, mid, new THREE.Vector3(nx, 0, nz), Math.abs(rel));
+          this.fx.hit(this.aiMeshes[k], mid, new THREE.Vector3(-nx, 0, -nz), Math.abs(rel));
           ai.v *= 0.97;
           const pOff = this.T.lateral(P.x, P.z, P.idx);
           ai.off += Math.sign(ai.off - pOff || 1) * push * 0.4;
@@ -444,6 +493,9 @@ export class Game {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     this.renderer.setSize(w, h, false);
+    const pr = this.renderer.getPixelRatio();
+    this.composer?.setPixelRatio(pr);
+    this.composer?.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -462,6 +514,8 @@ export class Game {
     c.removeEventListener('dblclick', this._dbl);
     c.removeEventListener('contextmenu', this._ctx);
     this.audio?.close();
+    this.fx?.dispose();
+    this.composer?.dispose();
     this.scene.traverse((o) => {
       o.geometry?.dispose();
       const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];

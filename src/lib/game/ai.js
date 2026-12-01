@@ -88,6 +88,7 @@ export class AICar {
     const lim = TRACK_WIDTH / 2 - 1.4;
     wantOff = Math.max(-lim, Math.min(lim, wantOff));
 
+    target *= 1 - (this.damage ?? 0) * 0.25; // a battered car is slower
     const prevV = this.v;
     if (target > this.v) this.v = Math.min(target, this.v + (P.accel * 1.25 * (1 - this.v / 75) - DRAG * this.v * this.v) * dt);
     else this.v = Math.max(target, this.v - P.brake * dt);

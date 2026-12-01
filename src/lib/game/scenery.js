@@ -4,8 +4,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TRACK_WIDTH as W, SAMPLES, J, LANE, onLand, pointInPoly, EAST_LAND, NORTH_SHORE_X } from './track.js';
-import { AERIAL, AERIAL_BOUNDS, WATER } from './geodata.js';
+import { AERIAL, AERIAL_BOUNDS, WATER, BUILDINGS } from './geodata.js';
 import { buildTracedCity } from './citybuild.js';
+import { buildCrowd } from './crowd.js';
 import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, pohutukawaGeometry, cabbageTreeGeometry, makeSky } from './nature.js';
 
 const S = AERIAL.metresPerPx;
@@ -277,6 +278,7 @@ export function buildScenery(scene, T, year = 1996) {
   out.water = makeWater(scene, new THREE.Vector3(-160, 260, 120));
   const layer = (color, n) =>
     new THREE.MeshStandardMaterial({ color, roughness: 1, polygonOffset: n > 0, polygonOffsetFactor: -n, polygonOffsetUnits: -n * 4 });
+  const photo = {}; // the aerial texture + world→photo UV, reused for the raised park deck
   {
     const B = AERIAL_BOUNDS;
     const loader = new THREE.TextureLoader();
@@ -286,6 +288,8 @@ export function buildScenery(scene, T, year = 1996) {
     const mask = loader.load('/aerial/wellington-1993-landmask.png');
     // world → photo: column u = -z/S + u0 (north), row v = x/S + v0 (east)
     const uvOf = (x, z) => [(-z / S + AERIAL.u0) / AERIAL.width, 1 - (x / S + AERIAL.v0) / AERIAL.height];
+    photo.map = map;
+    photo.uvOf = uvOf;
     const c = [
       [B.minX, B.minZ],
       [B.maxX, B.minZ],
@@ -609,6 +613,7 @@ export function buildScenery(scene, T, year = 1996) {
 
   // --- buildings traced from the 1993 aerial --------------------------------
   const avoid = []; // {x,z,r} where procedural buildings must not go
+  let fkDeck = null; // raised Frank Kitts Park { poly, h }
   const lmMat = (c, r = 0.85, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
   const addMesh = (geo, mat, x, y, z, ry = 0) => {
     const m = new THREE.Mesh(geo, mat);
@@ -707,6 +712,200 @@ export function buildScenery(scene, T, year = 1996) {
       frame.position.set(bp.box.cx, bp.h + 1.2, bp.box.cz);
       scene.add(frame);
     }
+
+    // --- Frank Kitts Park (1990): lawns and paths on a deck over its carpark, with
+    //     retaining walls dropping to the promenade and the lagoon
+    if (Y.frankKitts) {
+      const raw = [
+        [1715, 1530], [1800, 1508], [2000, 1506], [2200, 1512], [2285, 1560], [2298, 1635],
+        [2255, 1668], [2120, 1683], [1950, 1688], [1800, 1692], [1742, 1676], [1708, 1620]
+      ].map(([u, v]) => PX(u, v));
+      const ring = keepClear(raw);
+      const H = 3.2;
+      fkDeck = { poly: ring, h: H };
+      const shape = new THREE.Shape(ring.map(([x, z]) => new THREE.Vector2(x, z)));
+      const sp = shape.getPoints();
+      const pos = [];
+      const uv = [];
+      for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(sp, [])) {
+        const up = (sp[c].x - sp[a].x) * (sp[b].y - sp[a].y) - (sp[b].x - sp[a].x) * (sp[c].y - sp[a].y) > 0;
+        for (const k of up ? [a, b, c] : [a, c, b]) {
+          pos.push(sp[k].x, H, sp[k].y);
+          uv.push(...photo.uvOf(sp[k].x, sp[k].y));
+        }
+      }
+      const top = new THREE.BufferGeometry();
+      top.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      top.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      top.computeVertexNormals();
+      const deck = new THREE.Mesh(top, new THREE.MeshStandardMaterial({ map: photo.map, roughness: 1, color: '#e4e2dc' }));
+      deck.receiveShadow = true;
+      scene.add(deck);
+
+      // retaining walls: board-marked concrete with joints every 3 m, a coping on top
+      const wallTex = canvasTex(128, 64, (c, w, h) => {
+        c.fillStyle = '#b9b4a8';
+        c.fillRect(0, 0, w, h);
+        for (let y = 0; y < h; y += 4) {
+          c.fillStyle = `rgba(0,0,0,${0.03 + ((y * 7) % 5) * 0.012})`;
+          c.fillRect(0, y, w, 2);
+        }
+        c.fillStyle = 'rgba(0,0,0,0.28)';
+        c.fillRect(0, 0, 2, h);
+        c.fillStyle = 'rgba(60,70,60,0.25)'; // weathering at the foot
+        c.fillRect(0, h - 10, w, 10);
+      });
+      const wpos = [];
+      const wuv = [];
+      let run = 0;
+      const rail = [];
+      for (let i = 0; i < ring.length; i++) {
+        const [x0, z0] = ring[i];
+        const [x1, z1] = ring[(i + 1) % ring.length];
+        const L = Math.hypot(x1 - x0, z1 - z0);
+        wpos.push(x0, 0, z0, x1, 0, z1, x1, H, z1, x0, 0, z0, x1, H, z1, x0, H, z0);
+        const u0 = run / 3;
+        const u1 = (run + L) / 3;
+        wuv.push(u0, 1, u1, 1, u1, 0, u0, 1, u1, 0, u0, 0);
+        run += L;
+        // railings along the harbour and lagoon edges (where the drop faces the water/promenade)
+        const [mu, mv] = [-(z0 + z1) / 2 / S + AERIAL.u0, (x0 + x1) / 2 / S + AERIAL.v0];
+        if (mv > 1600 || mu < 1760) rail.push([x0, z0, x1, z1, L]);
+      }
+      const wg = new THREE.BufferGeometry();
+      wg.setAttribute('position', new THREE.Float32BufferAttribute(wpos, 3));
+      wg.setAttribute('uv', new THREE.Float32BufferAttribute(wuv, 2));
+      wg.computeVertexNormals();
+      const walls = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.95, side: THREE.DoubleSide }));
+      walls.castShadow = true;
+      walls.receiveShadow = true;
+      scene.add(walls);
+      const coping = lmMat('#d9d5cb');
+      const railMat = lmMat('#3d4a52', 0.5, 0.6);
+      const posts = [];
+      ring.forEach(([x0, z0], i) => {
+        const [x1, z1] = ring[(i + 1) % ring.length];
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        addMesh(new THREE.BoxGeometry(0.5, 0.25, len + 0.4), coping, (x0 + x1) / 2, H + 0.12, (z0 + z1) / 2, Math.atan2(x1 - x0, z1 - z0)).castShadow = false;
+      });
+      for (const [x0, z0, x1, z1, L] of rail) {
+        const ry = Math.atan2(x1 - x0, z1 - z0);
+        addMesh(new THREE.BoxGeometry(0.06, 0.06, L), railMat, (x0 + x1) / 2, H + 1.1, (z0 + z1) / 2, ry).castShadow = false;
+        addMesh(new THREE.BoxGeometry(0.04, 0.04, L), railMat, (x0 + x1) / 2, H + 0.6, (z0 + z1) / 2, ry).castShadow = false;
+        for (let d = 0; d <= L; d += 2) posts.push([x0 + ((x1 - x0) * d) / L, z0 + ((z1 - z0) * d) / L]);
+      }
+      if (posts.length) {
+        const pm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 1.0, 0.06), railMat, posts.length);
+        const m4 = new THREE.Matrix4();
+        posts.forEach(([x, z], k) => pm.setMatrixAt(k, m4.makeTranslation(x, H + 0.6, z)));
+        scene.add(pm);
+      }
+    }
+
+    // --- open-air carparks: concrete with painted bays and parked cars
+    {
+      const CARPARKS = [
+        { px: [[1190, 1840], [1430, 1780], [1600, 1800], [1640, 1880], [1600, 1935], [1220, 1950]] }, // beside the lagoon
+        { px: [[850, 2060], [1180, 2060], [1185, 2195], [850, 2195]] }, // Taranaki St wharf
+        { px: [[850, 2195], [1180, 2195], [1180, 2350], [850, 2350]], until: 1992 }, // (Te Papa site from 1993)
+        { px: [[2290, 1530], [2600, 1530], [2600, 1650], [2290, 1650]] }, // Queens Wharf root
+        { px: [[2690, 1470], [2960, 1470], [2960, 1650], [2690, 1650]] }, // north of the Bond Store
+        { px: [[1720, 1520], [2280, 1520], [2280, 1680], [1720, 1680]], until: 1989 } // before Frank Kitts Park
+      ];
+      const BW = 2.6; // bay width
+      const MOD = 17; // two rows of 5.5 m bays + 6 m aisle
+      const bayTex = canvasTex(64, Math.round((MOD / BW) * 64), (c, w, h) => {
+        c.fillStyle = '#8f8c86';
+        c.fillRect(0, 0, w, h);
+        for (let k = 0; k < 900; k++) {
+          c.fillStyle = `rgba(${k % 2 ? 255 : 0},${k % 2 ? 255 : 0},${k % 2 ? 255 : 0},0.05)`;
+          c.fillRect((k * 37) % w, (k * 91) % h, 2, 2);
+        }
+        const bay = (5.5 / MOD) * h;
+        c.fillStyle = '#f1efe6';
+        c.fillRect(0, 0, 3, bay);
+        c.fillRect(0, h - bay, 3, bay);
+        c.fillRect(0, bay - 2, w, 3);
+        c.fillRect(0, h - bay - 1, w, 3);
+        c.fillStyle = 'rgba(0,0,0,0.12)'; // oil stains in the bays
+        c.beginPath();
+        c.ellipse(w / 2, bay * 0.5, 9, 18, 0, 0, Math.PI * 2);
+        c.ellipse(w / 2, h - bay * 0.5, 9, 18, 0, 0, Math.PI * 2);
+        c.fill();
+      });
+      const padMat = new THREE.MeshStandardMaterial({ map: bayTex, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+      const inBuilding = (x, z) =>
+        BUILDINGS.some((b) => (!b.until || year <= b.until) && (b.pts ? pointInPoly(x, z, b.pts) : Math.hypot(x - b.oct[0], z - b.oct[1]) < b.oct[2] + 1));
+      const parked = [];
+      for (const cp of CARPARKS) {
+        if (cp.until && year > cp.until) continue;
+        const ring = keepClear(cp.px.map(([u, v]) => PX(u, v)));
+        // bay direction from the longest edge
+        let best = 0;
+        let ang = 0;
+        ring.forEach((p, i) => {
+          const q = ring[(i + 1) % ring.length];
+          const L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+          if (L > best) [best, ang] = [L, Math.atan2(q[1] - p[1], q[0] - p[0])];
+        });
+        const e1 = [Math.cos(ang), Math.sin(ang)];
+        const e2 = [-e1[1], e1[0]];
+        const shape = new THREE.Shape(ring.map(([x, z]) => new THREE.Vector2(x, z)));
+        const sp = shape.getPoints();
+        const pos = [];
+        const uv = [];
+        for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(sp, [])) {
+          const up = (sp[c].x - sp[a].x) * (sp[b].y - sp[a].y) - (sp[b].x - sp[a].x) * (sp[c].y - sp[a].y) > 0;
+          for (const k of up ? [a, b, c] : [a, c, b]) {
+            pos.push(sp[k].x, 0.02, sp[k].y);
+            uv.push((sp[k].x * e1[0] + sp[k].y * e1[1]) / BW, (sp[k].x * e2[0] + sp[k].y * e2[1]) / MOD);
+          }
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        g.computeVertexNormals();
+        const pad = new THREE.Mesh(g, padMat);
+        pad.receiveShadow = true;
+        scene.add(pad);
+        // parked cars in the painted bays (bay centres in the same e1/e2 grid as the texture)
+        const a0 = Math.min(...ring.map(([x, z]) => x * e1[0] + z * e1[1]));
+        const a1 = Math.max(...ring.map(([x, z]) => x * e1[0] + z * e1[1]));
+        const b0 = Math.min(...ring.map(([x, z]) => x * e2[0] + z * e2[1]));
+        const b1 = Math.max(...ring.map(([x, z]) => x * e2[0] + z * e2[1]));
+        for (let a = Math.ceil(a0 / BW) * BW + BW / 2; a < a1; a += BW)
+          for (let m = Math.floor(b0 / MOD) * MOD; m < b1; m += MOD)
+            for (const off of [2.75, MOD - 2.75]) {
+              if (rand() > 0.68) continue;
+              const b = m + off;
+              const x = a * e1[0] + b * e2[0];
+              const z = a * e1[1] + b * e2[1];
+              if (!pointInPoly(x, z, ring) || inBuilding(x, z) || T.distTo(x, z) < W / 2 + 3.5) continue;
+              parked.push([x, z, ang + Math.PI / 2 + (off > MOD / 2 ? Math.PI : 0)]);
+            }
+      }
+      if (parked.length) {
+        const body = new THREE.BoxGeometry(1.7, 0.72, 4.3);
+        body.translate(0, 0.62, 0);
+        const cab = new THREE.BoxGeometry(1.42, 0.5, 2.1);
+        cab.translate(0, 1.22, -0.25);
+        const carG = mergeGeometries([body, cab], false);
+        const cars = new THREE.InstancedMesh(carG, new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.3 }), parked.length);
+        const PAINT = ['#b8b8b2', '#7a1f1f', '#1e3554', '#d8d4c8', '#2f4a32', '#b9a77c', '#5b5f63', '#8c2a1a', '#e8e4da', '#3b2e28'];
+        const m4 = new THREE.Matrix4();
+        const q = new THREE.Quaternion();
+        const up = new THREE.Vector3(0, 1, 0);
+        const one = new THREE.Vector3(1, 1, 1);
+        const col = new THREE.Color();
+        parked.forEach(([x, z, ry], k) => {
+          cars.setMatrixAt(k, m4.compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, ry + (rand() - 0.5) * 0.06), one));
+          cars.setColorAt(k, col.set(PAINT[Math.floor(rand() * PAINT.length)]));
+        });
+        cars.castShadow = true;
+        cars.receiveShadow = true;
+        scene.add(cars);
+      }
+    }
   }
 
   // Queens Wharf Events Centre (opened 1995) on the root of Queens Wharf
@@ -721,7 +920,7 @@ export function buildScenery(scene, T, year = 1996) {
     const roof = addMesh(new THREE.CylinderGeometry(dep / 2, dep / 2, len, 24, 1, false, 0, Math.PI), lmMat('#9aa7b0', 0.5, 0.5), cx, 12, cz);
     roof.rotation.set(0, -ang, Math.PI / 2);
     roof.scale.set(1, 1, 0.35);
-    avoid.push({ x: cx, z: cz, r: 70 });
+    avoid.push({ x: cx, z: cz, r: 70, special: true });
   }
 
   // Te Papa — under construction 1993–98 on the old Taranaki St wharf
@@ -745,13 +944,13 @@ export function buildScenery(scene, T, year = 1996) {
     };
     crane(cx - sx * 0.25, cz - sz * 0.2, 0.4);
     crane(cx + sx * 0.25, cz + sz * 0.25, 2.4);
-    avoid.push({ x: cx, z: cz, r: Math.max(sx, sz) / 2 + 10 });
+    avoid.push({ x: cx, z: cz, r: Math.max(sx, sz) / 2 + 10, special: true });
   }
 
   // Overseas Passenger Terminal on Clyde Quay Wharf (beyond the photo)
   addMesh(new THREE.BoxGeometry(28, 12, 150), lmMat('#e6e6e0'), 611, 6, 120);
   addMesh(new THREE.ConeGeometry(15, 12, 4), lmMat('#7a6d62'), 611, 18, 120, Math.PI / 4);
-  avoid.push({ x: 611, z: 120, r: 80 });
+  avoid.push({ x: 611, z: 120, r: 80, special: true });
 
   // Parliament grounds at the north end: the Beehive and the Old Government Buildings
   {
@@ -763,13 +962,13 @@ export function buildScenery(scene, T, year = 1996) {
       addMesh(new THREE.CylinderGeometry(rr, rr, 3.6, 32), k % 2 ? ring : lmMat('#7e8a90', 0.4, 0.3), bx, 1.8 + k * 3.6, bz);
     }
     addMesh(new THREE.CylinderGeometry(r * 0.55, r * 0.64, 6, 32), lmMat('#8e7c63'), bx, 39, bz);
-    avoid.push({ x: bx, z: bz, r: r + 10 });
+    avoid.push({ x: bx, z: bz, r: r + 10, special: true });
     const ogb = [PX(4000, 1300), PX(4400, 1300), PX(4400, 1600), PX(4000, 1600)];
     const ox = (ogb[0][0] + ogb[2][0]) / 2;
     const oz = (ogb[0][1] + ogb[2][1]) / 2;
     addMesh(new THREE.BoxGeometry(Math.abs(ogb[2][0] - ogb[0][0]) * 0.8, 16, Math.abs(ogb[2][1] - ogb[0][1]) * 0.8), lmMat('#e3d9c2'), ox, 8, oz);
     addMesh(new THREE.ConeGeometry(Math.abs(ogb[2][0] - ogb[0][0]) * 0.55, 6, 4), lmMat('#a14f3f'), ox, 19, oz, Math.PI / 4);
-    avoid.push({ x: ox, z: oz, r: 80 });
+    avoid.push({ x: ox, z: oz, r: 80, special: true });
   }
 
   // --- procedural city blocks ----------------------------------------------
@@ -847,7 +1046,7 @@ export function buildScenery(scene, T, year = 1996) {
         const [x, z] = PX(u0 + rand() * (u1 - u0), v0 + rand() * (v1 - v0));
         if (!onLand(x, z) || T.distTo(x, z) < W / 2 + (kind === 'park' ? 7 : 4.5)) continue;
         if (avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r)) continue;
-        (kind === 'park' ? park : street).push([x, z, 0.8 + rand() * 0.4]);
+        (kind === 'park' ? park : street).push([x, z, 0.8 + rand() * 0.4, fkDeck && pointInPoly(x, z, fkDeck.poly) ? fkDeck.h : 0]);
         k++;
       }
     }
@@ -884,6 +1083,9 @@ export function buildScenery(scene, T, year = 1996) {
     });
     scene.add(poles, arms);
   }
+
+  // --- spectators ------------------------------------------------------------
+  out.crowd = buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid });
 
   // --- hills around the harbour -------------------------------------------
   {

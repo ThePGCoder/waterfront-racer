@@ -82,7 +82,7 @@ const STYLES = {
 };
 
 /** walls + roof for a footprint polygon (world [x,z]) → BufferGeometry with uv + color */
-function footprintGeometry(pts, h, wallCol, roofCol) {
+function footprintGeometry(pts, h, wallCol, roofCol) { // h: approximate height, rounded to whole floors
   const pos = [];
   const uv = [];
   const col = [];
@@ -96,23 +96,26 @@ function footprintGeometry(pts, h, wallCol, roofCol) {
     area += x0 * z1 - x1 * z0;
   }
   const ring = area > 0 ? [...pts].reverse() : pts;
-  let run = 0;
+  // whole floors only (no half windows at the top) + a plain parapet band above them
+  const floors = Math.max(1, Math.round((h - 1) / BAY_H));
+  const top = floors * BAY_H;
+  const PARAPET = 1.0;
+  const quad = (x0, z0, x1, z1, y0, y1, u0, u1, v0, v1, shade0, shade1) => {
+    pos.push(x0, y0, z0, x1, y0, z1, x1, y1, z1, x0, y0, z0, x1, y1, z1, x0, y1, z0);
+    uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
+    for (const sh of [shade0, shade0, shade1, shade0, shade1, shade1]) col.push(wc.r * sh, wc.g * sh, wc.b * sh);
+  };
   for (let i = 0; i < ring.length; i++) {
     const [x0, z0] = ring[i];
     const [x1, z1] = ring[(i + 1) % ring.length];
     const L = Math.hypot(x1 - x0, z1 - z0);
-    const u0 = run / BAY_W;
-    const u1 = (run + L) / BAY_W;
-    const v1 = h / BAY_H;
-    // two triangles, outward facing
-    pos.push(x0, 0, z0, x1, 0, z1, x1, h, z1, x0, 0, z0, x1, h, z1, x0, h, z0);
-    uv.push(u0, 0, u1, 0, u1, v1, u0, 0, u1, v1, u0, v1);
-    for (let k = 0; k < 6; k++) {
-      const shade = k === 2 || k === 4 || k === 5 ? 1 : 0.82;
-      col.push(wc.r * shade, wc.g * shade, wc.b * shade);
-    }
-    run += L;
+    // each wall gets a whole number of bays, so windows never get sliced at corners
+    const bays = L < 2.5 ? 0 : Math.max(1, Math.round(L / BAY_W));
+    if (bays) quad(x0, z0, x1, z1, 0, top, 0, bays, 0, floors, 0.82, 1);
+    else quad(x0, z0, x1, z1, 0, top, 0.02, 0.02, 0.02, 0.02, 0.82, 1);
+    quad(x0, z0, x1, z1, top, top + PARAPET, 0.02, 0.02, 0.02, 0.02, 1, 1);
   }
+  h = top + 0.25; // roof sits just below the parapet
   // roof
   const shape = new THREE.Shape(ring.map(([x, z]) => new THREE.Vector2(x, z)));
   const tri = THREE.ShapeUtils.triangulateShape(shape.getPoints(), []);
@@ -219,13 +222,19 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
         continue;
       }
       // octagonal office tower: window texture wrapped round 8 faces
-      const geo = new THREE.CylinderGeometry(r, r, b.h, 8, 1);
+      const floors = Math.max(2, Math.round(b.h / BAY_H));
+      const hh = floors * BAY_H;
+      const geo = new THREE.CylinderGeometry(r, r, hh, 8, 1, true);
       const uvA = geo.attributes.uv;
-      const perim = 8 * 2 * r * Math.sin(Math.PI / 8);
-      for (let i = 0; i < uvA.count; i++) uvA.setXY(i, uvA.getX(i) * (perim / BAY_W), uvA.getY(i) * (b.h / BAY_H));
+      const faceW = 2 * r * Math.sin(Math.PI / 8);
+      const perFace = Math.max(1, Math.round(faceW / BAY_W));
+      for (let i = 0; i < uvA.count; i++) uvA.setXY(i, uvA.getX(i) * 8 * perFace, uvA.getY(i) * floors);
       const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: windowTex(), color: st.wall, roughness: 0.8 }));
-      m.position.set(x, b.h / 2, z);
+      m.position.set(x, hh / 2, z);
       m.rotation.y = Math.PI / 8;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.3, r + 0.3, 1.2, 8), new THREE.MeshStandardMaterial({ color: st.roof, roughness: 0.9 }));
+      cap.position.y = hh / 2 + 0.6;
+      m.add(cap);
       add(m);
       byName.set(b.name, m);
       continue;
@@ -267,13 +276,11 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
           box.cz -= e1[1] * sa * cut / 2;
         }
       }
+      // built at the real footprint (no stretching): local x = frontage, local +z = street side
       const grp =
         b.style === 'bondstore'
-          ? mansardBuilding({ cols: Math.max(4, Math.round(box.len / 3.6)), floors: Math.max(2, Math.round((b.h - 6.5) / 3.8)) })
-          : bandedBrickBuilding({ cols: Math.max(3, Math.round(box.len / 3.5)), floors: Math.max(2, Math.round(b.h / 3.6)) });
-      // heritage builders: local x = frontage, local +z = street side, depth 16–18 m
-      const depth = b.style === 'bondstore' ? 18 : 16;
-      grp.scale.set(box.len / grp.userData.width, 1, box.dep / depth);
+          ? mansardBuilding({ len: box.len, dep: box.dep, floors: Math.max(2, Math.round((b.h - 6.5) / 3.8)) })
+          : bandedBrickBuilding({ len: box.len, dep: box.dep, floors: Math.max(2, Math.round(b.h / 3.6)) });
       grp.position.set(box.cx, 0, box.cz);
       // choose which long side faces the street
       const [fx, fz] = faceToward(box.cx, box.cz);

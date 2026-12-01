@@ -252,9 +252,9 @@ export function plantTrees(scene, spots, makers, rand) {
     const list = buckets[v];
     if (!list.length) return;
     const mesh = new THREE.InstancedMesh(geo, mat, list.length);
-    list.forEach(([x, z, s], k) => {
+    list.forEach(([x, z, s, y = 0], k) => {
       q.setFromAxisAngle(up, rand() * Math.PI * 2);
-      m4.compose(new THREE.Vector3(x, 0, z), q, sc.set(s, s * (0.9 + rand() * 0.2), s));
+      m4.compose(new THREE.Vector3(x, y, z), q, sc.set(s, s * (0.9 + rand() * 0.2), s));
       mesh.setMatrixAt(k, m4);
     });
     mesh.castShadow = true;

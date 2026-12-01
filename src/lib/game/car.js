@@ -779,7 +779,8 @@ export class PlayerCar {
     } else this.boost = input.throttle;
     const power = sp.turbo > 0 ? 0.4 + 0.6 * this.boost : 1;
 
-    if (input.throttle > 0) vf += sp.accel * power * input.throttle * (1 - Math.max(0, vf) / sp.vmax) * dt;
+    const health = 1 - (this.damage ?? 0) * 0.4; // crash damage costs power
+    if (input.throttle > 0) vf += sp.accel * power * health * input.throttle * (1 - Math.max(0, vf) / sp.vmax) * dt;
     if (input.brake > 0) {
       if (vf > 0.5) vf -= sp.brake * input.brake * dt;
       else vf = Math.max(-12, vf - 7 * input.brake * dt);
@@ -830,6 +831,7 @@ export class PlayerCar {
       const vn = this.vx * n.x + this.vz * n.z;
       if (vn * s > 0) {
         this.lastHit = Math.abs(vn);
+        this.impact = { nx: n.x * s, nz: n.z * s, speed: Math.abs(vn) }; // towards the wall
         this.vx -= n.x * vn * 1.35;
         this.vz -= n.z * vn * 1.35;
         const scrub = Math.max(0.55, 1 - Math.abs(vn) * 0.03);
