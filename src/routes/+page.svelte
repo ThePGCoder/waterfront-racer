@@ -3,7 +3,8 @@
   import { onMount, onDestroy } from 'svelte';
   import * as THREE from 'three';
   import { Game } from '$lib/game/Game.js';
-  import { MODELS, LIVERIES, makeCarMesh } from '$lib/game/car.js';
+  import { MODELS, LIVERIES } from '$lib/game/car.js';
+  import { loadCarModels, makeCar } from '$lib/game/carmodels.js';
   import { YEARS, WINNERS, LAYOUTS, layoutForYear } from '$lib/game/track.js';
 
   let canvas;
@@ -94,7 +95,7 @@
       preview.raf = requestAnimationFrame(loop);
       if (preview.shown !== model) {
         if (preview.car) scene.remove(preview.car);
-        preview.car = makeCarMesh(LIVERIES.find((l) => l.model === model));
+        preview.car = makeCar(LIVERIES.find((l) => l.model === model));
         scene.add(preview.car);
         preview.shown = model;
       }
@@ -117,7 +118,14 @@
     preview = null;
   }
 
-  function startRace() {
+  let carsLoaded = $state(false);
+  const carsPromise = loadCarModels().then(() => {
+    carsLoaded = true;
+    if (preview) preview.shown = null; // swap the turntable to the real model
+  });
+
+  async function startRace() {
+    await carsPromise;
     stopPreview();
     inMenu = false;
     hud = null;
@@ -237,7 +245,7 @@
       </div>
     </section>
 
-    <button class="go" onclick={startRace}>RACE ▶</button>
+    <button class="go" onclick={startRace}>{carsLoaded ? 'RACE ▶' : 'LOADING CARS…'}</button>
     <p class="keys">
       <kbd>W</kbd>/<kbd>↑</kbd> throttle · <kbd>S</kbd>/<kbd>↓</kbd> brake · <kbd>A</kbd><kbd>D</kbd> steer ·
       <kbd>Space</kbd> handbrake · <kbd>C</kbd> camera · <kbd>R</kbd> reset · <kbd>M</kbd> mute · <kbd>Esc</kbd> menu<br />

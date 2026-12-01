@@ -3,7 +3,7 @@
 // speed profile from track curvature (per car model), plus a racing line.
 import * as THREE from 'three';
 import { SAMPLES, TRACK_WIDTH } from './track.js';
-import { MODELS } from './car.js';
+import { MODELS, DRAG } from './car.js';
 
 const cache = new WeakMap();
 
@@ -15,7 +15,7 @@ function planFor(T, modelId) {
   const m = MODELS[modelId];
   const aLat = m.maxLat * 0.86;
   const aBrake = m.brake * 0.6;
-  const aAcc = m.accel * 0.55;
+  const aAcc = m.accel * 0.72; // was 0.55 when everyone was drag-limited to ~70 km/h
   const vMax = m.vmax * 0.95;
   const v = new Float32Array(SAMPLES);
   for (let i = 0; i < SAMPLES; i++) {
@@ -89,7 +89,7 @@ export class AICar {
     wantOff = Math.max(-lim, Math.min(lim, wantOff));
 
     const prevV = this.v;
-    if (target > this.v) this.v = Math.min(target, this.v + P.accel * 1.25 * (1 - this.v / 75) * dt);
+    if (target > this.v) this.v = Math.min(target, this.v + (P.accel * 1.25 * (1 - this.v / 75) - DRAG * this.v * this.v) * dt);
     else this.v = Math.max(target, this.v - P.brake * dt);
     this.v = Math.max(0, this.v);
     this.throttle = this.v > prevV + 0.001 ? 1 : 0;

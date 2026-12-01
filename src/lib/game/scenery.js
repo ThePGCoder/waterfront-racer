@@ -644,7 +644,22 @@ export function buildScenery(scene, T, year = 1996) {
         return [x, z];
       });
     };
-    const city = buildTracedCity(scene, year, face, keepClear);
+    // after nudging, a footprint the circuit still runs through is dropped (returns null)
+    const clearOrNull = (pts, radius = 0) => {
+      const out = keepClear(pts, radius);
+      const ring = radius ? Array.from({ length: 8 }, (_, k) => [out[0][0] + radius * Math.cos((k * Math.PI) / 4), out[0][1] + radius * Math.sin((k * Math.PI) / 4)]) : out;
+      for (let i = 0; i < ring.length; i++) {
+        const [ax, az] = ring[i];
+        const [bx, bz] = ring[(i + 1) % ring.length];
+        const L = Math.hypot(bx - ax, bz - az);
+        for (let d = 0; d <= L; d += 1) if (T.distTo(ax + ((bx - ax) * d) / L, az + ((bz - az) * d) / L) < W / 2 + 1) return null;
+      }
+      // circuit passing right through the middle
+      for (let i = 0; i < T.samples.length; i += 4) if (pointInPoly(T.samples[i].x, T.samples[i].z, ring)) return null;
+      return out;
+    };
+    clearOrNull.nudge = keepClear;
+    const city = buildTracedCity(scene, year, face, clearOrNull);
     avoid.push(...city.avoid);
 
     // BP House: the green-and-gold BP shield on the roof, facing the harbour and the circuit
@@ -712,7 +727,7 @@ export function buildScenery(scene, T, year = 1996) {
   // Te Papa — under construction 1993–98 on the old Taranaki St wharf
   if (Y.tePapa) {
     const [x0, z0] = PX(860, 2200);
-    const [x1, z1] = PX(1160, 2680);
+    const [x1, z1] = PX(1130, 2645);
     const cx = (x0 + x1) / 2;
     const cz = (z0 + z1) / 2;
     const sx = Math.abs(x1 - x0);

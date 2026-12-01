@@ -3,7 +3,8 @@
 // new Game(canvas, onHud, { year, model }) — model: 'm3' | 'skyline' | 'sierra'
 import * as THREE from 'three';
 import { buildScenery } from './scenery.js';
-import { makeCarMesh, animateWheels, PlayerCar, LIVERIES, MODELS } from './car.js';
+import { animateWheels, PlayerCar, LIVERIES, MODELS } from './car.js';
+import { makeCar } from './carmodels.js';
 import { AICar } from './ai.js';
 import { AudioEngine } from './audio.js';
 import { Track, layoutForYear, SAMPLES } from './track.js';
@@ -63,10 +64,10 @@ export class Game {
     this.playerLivery = LIVERIES.find((l) => l.model === model);
     this.aiLiveries = LIVERIES.filter((l) => l !== this.playerLivery);
     this.player = new PlayerCar(this.T, model);
-    this.playerMesh = makeCarMesh(this.playerLivery);
+    this.playerMesh = makeCar(this.playerLivery);
     scene.add(this.playerMesh);
     this.aiMeshes = this.aiLiveries.map((l) => {
-      const m = makeCarMesh(l);
+      const m = makeCar(l);
       scene.add(m);
       return m;
     });

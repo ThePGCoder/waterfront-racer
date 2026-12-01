@@ -140,8 +140,12 @@ export const LIVERIES = [
 
 const S = 220; // canvas px per metre
 
-/** Draws one side of a livery. mirror=true for the car's left side (front on the left of the canvas). */
-function paintSide(model, livery, mirror) {
+/**
+ * Draws one side of a livery. mirror=true for the car's left side (front on the left of the canvas).
+ * glb=true paints the full rectangle (no silhouette clip, glass or shut lines) for the 3D models,
+ * which bring their own windows and panel gaps.
+ */
+export function paintSide(model, livery, mirror, glb = false) {
   const pts = [...model.lower, ...model.cabin];
   const xmin = Math.min(...pts.map((p) => p[0])) - 0.02;
   const xmax = Math.max(...pts.map((p) => p[0])) + 0.02;
@@ -188,12 +192,14 @@ function paintSide(model, livery, mirror) {
 
   // body silhouette as clip
   g.save();
-  g.beginPath();
-  [model.lower, model.cabin].forEach((p) => {
-    p.forEach(([x, y], i) => (i ? g.lineTo(px(x), py(y)) : g.moveTo(px(x), py(y))));
-    g.closePath();
-  });
-  g.clip();
+  if (!glb) {
+    g.beginPath();
+    [model.lower, model.cabin].forEach((p) => {
+      p.forEach(([x, y], i) => (i ? g.lineTo(px(x), py(y)) : g.moveTo(px(x), py(y))));
+      g.closePath();
+    });
+    g.clip();
+  }
 
   const fw = model.wheels[0];
   const rw = model.wheels[1];
@@ -277,6 +283,10 @@ function paintSide(model, livery, mirror) {
     }
   }
 
+  if (glb) {
+    g.restore();
+    return finishSideTex(c, xmin, xmax, ymin, ymax, mirror);
+  }
   // shut lines
   g.strokeStyle = 'rgba(0,0,0,0.35)';
   g.lineWidth = 2;
@@ -295,7 +305,10 @@ function paintSide(model, livery, mirror) {
   // B-pillar
   rect(-0.95, 0.98, -0.86, 1.3, livery.top === '#d71920' ? '#d71920' : '#222');
   g.restore();
+  return finishSideTex(c, xmin, xmax, ymin, ymax, mirror);
+}
 
+function finishSideTex(c, xmin, xmax, ymin, ymax, mirror) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
@@ -331,7 +344,7 @@ const centreText = (g, str, x, y, size, color, font = 'Arial Black, Arial', weig
   g.fillText(str, x, y);
 };
 
-function topDecals(livery) {
+export function topDecals(livery) {
   const n = livery.number;
   switch (livery.paint) {
     case 'sony':
@@ -702,7 +715,7 @@ export function makeCarMesh(liveryOrId) {
 
 export function animateWheels(mesh, speed, steer, dt) {
   for (const w of mesh.userData.wheels) {
-    w.wheel.rotation.x += (speed / 0.32) * dt;
+    w.wheel.rotation.x += (speed / (w.radius || 0.32)) * dt;
     if (w.front) w.pivot.rotation.y = -steer;
   }
 }
@@ -711,6 +724,7 @@ export function animateWheels(mesh, speed, steer, dt) {
 // Player physics. Heading h: forward = (sin h, cos h) in x/z.
 // ---------------------------------------------------------------------------
 const HALF_W = 0.95;
+export const DRAG = 0.0005;
 
 export class PlayerCar {
   constructor(track, modelId) {
@@ -770,7 +784,9 @@ export class PlayerCar {
       if (vf > 0.5) vf -= sp.brake * input.brake * dt;
       else vf = Math.max(-12, vf - 7 * input.brake * dt);
     }
-    vf -= vf * Math.abs(vf) * 0.00045 * dt * 60;
+    // aerodynamic drag (≈ ½ρCdA/m for a Group A saloon, with a little rolling resistance folded in).
+    // Was 0.00045·60 per second — 60× too much, which capped every car at ~70 km/h (2nd gear).
+    vf -= vf * Math.abs(vf) * DRAG * dt;
     if (input.throttle === 0 && input.brake === 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 1.6 * dt);
 
     let yaw = (vf / 2.6) * Math.tan(this.steer);

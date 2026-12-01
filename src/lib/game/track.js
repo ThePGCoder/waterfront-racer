@@ -202,10 +202,10 @@ export const LAYOUTS = {
       add(P(2120, 1698));
       add(P(2260, 1680));
       add(P(2330, 1630), 'Arena Chicane');
-      add(P(2360, 1560));
-      add(P(2440, 1470));
-      add(P(2520, 1425));
-      jRun(add, 2640, 3460, LANE);
+      add(P(2368, 1560));
+      add(P(2408, 1492));
+      add(P(2440, 1440)); // onto Jervois before the Bond Store, not through it
+      jRun(add, 2480, 3460, LANE);
       hairpin(add, 3560);
       jRun(add, 3460, 2350, -LANE);
     }

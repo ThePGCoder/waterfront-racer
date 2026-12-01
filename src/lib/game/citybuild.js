@@ -197,7 +197,9 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
     const st = STYLES[b.style];
 
     if (b.oct) {
-      const [[x, z]] = keepClear([[b.oct[0], b.oct[1]]], b.oct[2]);
+      const moved = keepClear([[b.oct[0], b.oct[1]]], b.oct[2]);
+      if (!moved) continue;
+      const [[x, z]] = moved;
       const r = b.oct[2];
       avoid.push({ x, z, r: r + 4 });
       if (b.style === 'mfc') {
@@ -229,7 +231,9 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
       continue;
     }
 
-    b = { ...b, pts: keepClear(b.pts) };
+    const cleared = keepClear(b.pts);
+    if (!cleared) continue; // the circuit runs through it — leave the photo to show it
+    b = { ...b, pts: cleared };
     const box = obb(b.pts);
     avoid.push({ x: box.cx, z: box.cz, r: Math.hypot(box.len, box.dep) / 2 + 3 });
 
@@ -240,7 +244,7 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
         const e2 = [-e1[1], e1[0]];
         const corners = [];
         for (const sa of [-1, 1]) for (const sb of [-1, 1]) corners.push([sa, sb, box.cx + (e1[0] * sa * box.len + e2[0] * sb * box.dep) / 2, box.cz + (e1[1] * sa * box.len + e2[1] * sb * box.dep) / 2]);
-        const moved = keepClear(corners.map((c) => [c[2], c[3]]));
+        const moved = (keepClear.nudge || keepClear)(corners.map((c) => [c[2], c[3]]));
         let worst = null;
         moved.forEach(([x, z], k) => {
           const dx = x - corners[k][2];
