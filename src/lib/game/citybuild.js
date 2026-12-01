@@ -1,0 +1,302 @@
+// src/lib/game/citybuild.js  [codebase: waterfront-racer]
+// Builds the buildings traced from the 1993 aerial (geodata.BUILDINGS):
+// footprint walls with facade textures, flat roofs, octagonal towers, and the
+// heritage styles (Bond Store mansard, banded brick) fitted to their footprints.
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BUILDINGS } from './geodata.js';
+import { mansardBuilding, bandedBrickBuilding } from './heritage.js';
+
+const BAY_W = 6;
+const BAY_H = 3.6;
+
+function tex(w, h, draw) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+// one 6 m × 3.6 m bay; pixel (1,1) is plain wall (roofs sample it)
+const windowTex = () =>
+  tex(64, 64, (g, w, h) => {
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#34404b';
+    g.fillRect(6, 16, 52, 32);
+    g.fillStyle = 'rgba(170,195,215,0.35)';
+    g.fillRect(6, 16, 22, 32);
+    g.fillStyle = '#e6e6e6';
+    g.fillRect(31, 16, 2, 32);
+  });
+const glassTex = () =>
+  tex(64, 64, (g, w, h) => {
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, w, h);
+    const grd = g.createLinearGradient(0, 0, w, h);
+    grd.addColorStop(0, '#b6c8d2');
+    grd.addColorStop(1, '#6b8594');
+    g.fillStyle = grd;
+    g.fillRect(3, 6, 58, 56);
+    g.fillStyle = 'rgba(255,255,255,0.25)';
+    g.fillRect(3, 6, 58, 3);
+  });
+const shedTex = () =>
+  tex(64, 64, (g, w, h) => {
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = 'rgba(0,0,0,0.12)';
+    for (let x = 0; x < w; x += 4) g.fillRect(x, 0, 1, h); // corrugations
+    g.fillStyle = '#3b3b3b';
+    g.fillRect(20, 30, 24, 34); // roller door
+  });
+const carparkTex = () =>
+  tex(64, 64, (g, w, h) => {
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#2a2d31';
+    g.fillRect(0, 18, w, 30); // open deck
+    g.fillStyle = '#fff';
+    g.fillRect(30, 18, 4, 30);
+  });
+
+const STYLES = {
+  white: { group: 'win', wall: '#efece4', roof: '#cfccc4' },
+  concrete: { group: 'win', wall: '#d6cdb9', roof: '#b9b2a4' },
+  stone: { group: 'win', wall: '#e2d9c3', roof: '#a7a39a' },
+  townhall: { group: 'win', wall: '#e4dcc6', roof: '#8d8b84' },
+  library: { group: 'win', wall: '#e9e4d8', roof: '#b8c3c9' },
+  brick: { group: 'win', wall: '#a4563f', roof: '#8e6b5a' },
+  dark: { group: 'glass', wall: '#4a5561', roof: '#3f4750' },
+  glass: { group: 'glass', wall: '#8ea4b0', roof: '#5f6a72' },
+  octagon: { group: 'win', wall: '#a77b5e', roof: '#7c5a47' },
+  warehouse: { group: 'shed', wall: '#cdbfa6', roof: '#9a9a95' },
+  shed: { group: 'shed', wall: '#d8cdb5', roof: '#8a8c8a' },
+  redroof: { group: 'shed', wall: '#efe7d6', roof: '#b8473a' },
+  carpark: { group: 'park', wall: '#cfcac0', roof: '#7b7d80' },
+  bp: { group: 'glass', wall: '#3b4a57', roof: '#8c8a84' }
+};
+
+/** walls + roof for a footprint polygon (world [x,z]) → BufferGeometry with uv + color */
+function footprintGeometry(pts, h, wallCol, roofCol) {
+  const pos = [];
+  const uv = [];
+  const col = [];
+  const wc = new THREE.Color(wallCol);
+  const rc = new THREE.Color(roofCol);
+  // orient the ring so the wall triangles below face outward
+  let area = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x0, z0] = pts[i];
+    const [x1, z1] = pts[(i + 1) % pts.length];
+    area += x0 * z1 - x1 * z0;
+  }
+  const ring = area > 0 ? [...pts].reverse() : pts;
+  let run = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, z0] = ring[i];
+    const [x1, z1] = ring[(i + 1) % ring.length];
+    const L = Math.hypot(x1 - x0, z1 - z0);
+    const u0 = run / BAY_W;
+    const u1 = (run + L) / BAY_W;
+    const v1 = h / BAY_H;
+    // two triangles, outward facing
+    pos.push(x0, 0, z0, x1, 0, z1, x1, h, z1, x0, 0, z0, x1, h, z1, x0, h, z0);
+    uv.push(u0, 0, u1, 0, u1, v1, u0, 0, u1, v1, u0, v1);
+    for (let k = 0; k < 6; k++) {
+      const shade = k === 2 || k === 4 || k === 5 ? 1 : 0.82;
+      col.push(wc.r * shade, wc.g * shade, wc.b * shade);
+    }
+    run += L;
+  }
+  // roof
+  const shape = new THREE.Shape(ring.map(([x, z]) => new THREE.Vector2(x, z)));
+  const tri = THREE.ShapeUtils.triangulateShape(shape.getPoints(), []);
+  const sp = shape.getPoints();
+  for (const [a, b, c] of tri) {
+    // keep roof triangles facing up whatever winding the triangulator returns
+    const up = (sp[c].x - sp[a].x) * (sp[b].y - sp[a].y) - (sp[b].x - sp[a].x) * (sp[c].y - sp[a].y) > 0;
+    for (const k of up ? [a, b, c] : [a, c, b]) {
+      pos.push(sp[k].x, h, sp[k].y);
+      uv.push(0.02, 0.02);
+      col.push(rc.r, rc.g, rc.b);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** oriented box of a footprint: centre, long-edge length/angle, depth */
+function obb(pts) {
+  let best = 0;
+  let ang = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x0, z0] = pts[i];
+    const [x1, z1] = pts[(i + 1) % pts.length];
+    const L = Math.hypot(x1 - x0, z1 - z0);
+    if (L > best) {
+      best = L;
+      ang = Math.atan2(z1 - z0, x1 - x0);
+    }
+  }
+  const ca = Math.cos(-ang);
+  const sa = Math.sin(-ang);
+  let minA = Infinity;
+  let maxA = -Infinity;
+  let minB = Infinity;
+  let maxB = -Infinity;
+  for (const [x, z] of pts) {
+    const a = x * ca - z * sa;
+    const b = x * sa + z * ca;
+    minA = Math.min(minA, a);
+    maxA = Math.max(maxA, a);
+    minB = Math.min(minB, b);
+    maxB = Math.max(maxB, b);
+  }
+  const ac = (minA + maxA) / 2;
+  const bc = (minB + maxB) / 2;
+  const cx = ac * Math.cos(ang) - bc * Math.sin(ang);
+  const cz = ac * Math.sin(ang) + bc * Math.cos(ang);
+  return { cx, cz, len: maxA - minA, dep: maxB - minB, ang };
+}
+
+/**
+ * Add every traced building valid for `year` to the scene.
+ * faceToward(x, z) → [x, z] point the heritage facades should face (the street).
+ * Returns { avoid: [{x,z,r}], byName: Map }.
+ */
+/**
+ * keepClear(pts) → pts nudged off the circuit (the 1993 roof outlines lean a metre or two
+ * towards the road because of camera perspective, and the street racing needs its footpath).
+ */
+export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
+  const batches = { win: [], glass: [], shed: [], park: [] };
+  const avoid = [];
+  const byName = new Map();
+  const add = (o) => {
+    o.traverse((m) => {
+      if (m.isMesh) {
+        m.castShadow = true;
+        m.receiveShadow = true;
+      }
+    });
+    scene.add(o);
+  };
+
+  for (let b of BUILDINGS) {
+    if (b.until && year > b.until) continue;
+    if (b.from && year < b.from) continue;
+    const st = STYLES[b.style];
+
+    if (b.oct) {
+      const [[x, z]] = keepClear([[b.oct[0], b.oct[1]]], b.oct[2]);
+      const r = b.oct[2];
+      avoid.push({ x, z, r: r + 4 });
+      if (b.style === 'mfc') {
+        // Michael Fowler Centre: brick octagon with a stepped roof
+        const brick = new THREE.MeshStandardMaterial({ color: '#8b5641', roughness: 0.9 });
+        const roof = new THREE.MeshStandardMaterial({ color: '#5d5b57', roughness: 0.8 });
+        const g = new THREE.Group();
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.94, r, b.h * 0.7, 8), brick);
+        base.position.y = (b.h * 0.7) / 2;
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.94, b.h * 0.3, 8), roof);
+        top.position.y = b.h * 0.85;
+        g.add(base, top);
+        g.position.set(x, 0, z);
+        g.rotation.y = Math.PI / 8;
+        add(g);
+        byName.set(b.name, g);
+        continue;
+      }
+      // octagonal office tower: window texture wrapped round 8 faces
+      const geo = new THREE.CylinderGeometry(r, r, b.h, 8, 1);
+      const uvA = geo.attributes.uv;
+      const perim = 8 * 2 * r * Math.sin(Math.PI / 8);
+      for (let i = 0; i < uvA.count; i++) uvA.setXY(i, uvA.getX(i) * (perim / BAY_W), uvA.getY(i) * (b.h / BAY_H));
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: windowTex(), color: st.wall, roughness: 0.8 }));
+      m.position.set(x, b.h / 2, z);
+      m.rotation.y = Math.PI / 8;
+      add(m);
+      byName.set(b.name, m);
+      continue;
+    }
+
+    b = { ...b, pts: keepClear(b.pts) };
+    const box = obb(b.pts);
+    avoid.push({ x: box.cx, z: box.cz, r: Math.hypot(box.len, box.dep) / 2 + 3 });
+
+    if (b.style === 'bondstore' || b.style === 'banded') {
+      // a fitted rectangle can poke back out where the footprint was trimmed: shrink it
+      for (let it = 0; it < 4; it++) {
+        const e1 = [Math.cos(box.ang), Math.sin(box.ang)];
+        const e2 = [-e1[1], e1[0]];
+        const corners = [];
+        for (const sa of [-1, 1]) for (const sb of [-1, 1]) corners.push([sa, sb, box.cx + (e1[0] * sa * box.len + e2[0] * sb * box.dep) / 2, box.cz + (e1[1] * sa * box.len + e2[1] * sb * box.dep) / 2]);
+        const moved = keepClear(corners.map((c) => [c[2], c[3]]));
+        let worst = null;
+        moved.forEach(([x, z], k) => {
+          const dx = x - corners[k][2];
+          const dz = z - corners[k][3];
+          const m = Math.hypot(dx, dz);
+          if (m > 0.05 && (!worst || m > worst.m)) worst = { m, k, a: dx * e1[0] + dz * e1[1], b: dx * e2[0] + dz * e2[1] };
+        });
+        if (!worst) break;
+        const [sa, sb] = corners[worst.k];
+        // trim the side the push mostly points across
+        if (Math.abs(worst.b) >= Math.abs(worst.a)) {
+          const cut = Math.min(Math.abs(worst.b), box.dep * 0.6);
+          box.dep -= cut;
+          box.cx -= e2[0] * sb * cut / 2;
+          box.cz -= e2[1] * sb * cut / 2;
+        } else {
+          const cut = Math.min(Math.abs(worst.a), box.len * 0.6);
+          box.len -= cut;
+          box.cx -= e1[0] * sa * cut / 2;
+          box.cz -= e1[1] * sa * cut / 2;
+        }
+      }
+      const grp =
+        b.style === 'bondstore'
+          ? mansardBuilding({ cols: Math.max(4, Math.round(box.len / 3.6)), floors: Math.max(2, Math.round((b.h - 6.5) / 3.8)) })
+          : bandedBrickBuilding({ cols: Math.max(3, Math.round(box.len / 3.5)), floors: Math.max(2, Math.round(b.h / 3.6)) });
+      // heritage builders: local x = frontage, local +z = street side, depth 16–18 m
+      const depth = b.style === 'bondstore' ? 18 : 16;
+      grp.scale.set(box.len / grp.userData.width, 1, box.dep / depth);
+      grp.position.set(box.cx, 0, box.cz);
+      // choose which long side faces the street
+      const [fx, fz] = faceToward(box.cx, box.cz);
+      const nx = -Math.sin(box.ang);
+      const nz = Math.cos(box.ang); // one of the two long-side normals
+      const facing = (fx - box.cx) * nx + (fz - box.cz) * nz > 0 ? 1 : -1;
+      grp.rotation.y = Math.atan2(nx * facing, nz * facing);
+      add(grp);
+      byName.set(b.name, grp);
+      continue;
+    }
+
+    batches[st.group].push(footprintGeometry(b.pts, b.h, st.wall, st.roof));
+    byName.set(b.name, { box, h: b.h });
+  }
+
+  const mats = {
+    win: new THREE.MeshStandardMaterial({ map: windowTex(), vertexColors: true, roughness: 0.85 }),
+    glass: new THREE.MeshStandardMaterial({ map: glassTex(), vertexColors: true, roughness: 0.3, metalness: 0.35 }),
+    shed: new THREE.MeshStandardMaterial({ map: shedTex(), vertexColors: true, roughness: 0.9 }),
+    park: new THREE.MeshStandardMaterial({ map: carparkTex(), vertexColors: true, roughness: 0.9 })
+  };
+  for (const [k, list] of Object.entries(batches)) {
+    if (!list.length) continue;
+    const m = new THREE.Mesh(mergeGeometries(list, false), mats[k]);
+    add(m);
+    list.forEach((g) => g.dispose());
+  }
+  return { avoid, byName };
+}

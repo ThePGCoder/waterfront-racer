@@ -69,28 +69,34 @@ export function makeWater(scene, sunDir) {
   return water;
 }
 
-/** Rip-rap (rock armour) along a coastline polyline, pushed slightly seaward. */
-export function makeRockWall(scene, coast, rand, onLand) {
+/** Rip-rap (rock armour) along coast segments [[x0,z0],[x1,z1]], pushed seaward. */
+export function makeRockWall(scene, segments, rand, onLand, keep = () => true) {
   const geo = new THREE.DodecahedronGeometry(1, 0);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) pos.setXYZ(i, pos.getX(i) * (0.8 + rand() * 0.4), pos.getY(i) * (0.7 + rand() * 0.3), pos.getZ(i) * (0.8 + rand() * 0.4));
   geo.computeVertexNormals();
   const spots = [];
-  for (let i = 0; i < coast.length - 1; i++) {
-    const [x0, z0] = coast[i];
-    const [x1, z1] = coast[i + 1];
+  for (const [[x0, z0], [x1, z1]] of segments) {
     const len = Math.hypot(x1 - x0, z1 - z0);
-    const nx = (z1 - z0) / len; // seaward normal (coast runs with land on the left)
-    const nz = -(x1 - x0) / len;
+    if (len < 0.5) continue;
+    let nx = (z1 - z0) / len;
+    let nz = -(x1 - x0) / len;
+    const mx = (x0 + x1) / 2;
+    const mz = (z0 + z1) / 2;
+    if (onLand(mx + nx * 3, mz + nz * 3)) {
+      nx = -nx;
+      nz = -nz;
+    }
     for (let d = 0; d < len; d += 1.6) {
       const t = d / len;
-      for (const row of [0.6, 2.0, 3.4]) {
+      for (const row of [0.5, 1.8, 3.1]) {
         const x = x0 + (x1 - x0) * t + nx * (row + rand() * 0.6);
         const z = z0 + (z1 - z0) * t + nz * (row + rand() * 0.6);
-        spots.push([x, -0.5 - row * 0.45 + rand() * 0.2, z, 0.7 + rand() * 0.7]);
+        if (keep(x, z)) spots.push([x, -0.45 - row * 0.4 + rand() * 0.2, z, 0.7 + rand() * 0.7]);
       }
     }
   }
+  if (!spots.length) return null;
   const mesh = new THREE.InstancedMesh(
     geo,
     new THREE.MeshStandardMaterial({ color: '#7d7b74', roughness: 0.95, flatShading: true }),
@@ -111,7 +117,6 @@ export function makeRockWall(scene, coast, rand, onLand) {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   scene.add(mesh);
-  void onLand;
   return mesh;
 }
 

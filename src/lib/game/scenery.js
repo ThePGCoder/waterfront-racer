@@ -3,10 +3,14 @@
 // 1990s waterfront landmarks, trees, hills, start gantry.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { TRACK_WIDTH as W, SAMPLES, jq, JQ_ROT, onLand, pointInPoly, COASTLINE } from './track.js';
-import { mansardBuilding, bandedBrickBuilding, modernBlock } from './heritage.js';
-import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, makeSky } from './nature.js';
-import { buildFrankKitts, buildBPHouse } from './waterfront.js';
+import { TRACK_WIDTH as W, SAMPLES, J, LANE, onLand, pointInPoly, EAST_LAND, NORTH_SHORE_X } from './track.js';
+import { AERIAL, AERIAL_BOUNDS, WATER } from './geodata.js';
+import { buildTracedCity } from './citybuild.js';
+import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, pohutukawaGeometry, cabbageTreeGeometry, makeSky } from './nature.js';
+
+const S = AERIAL.metresPerPx;
+const PX = (u, v) => [(v - AERIAL.v0) * S, -(u - AERIAL.u0) * S];
+const insideAerial = (x, z) => x >= AERIAL_BOUNDS.minX && x <= AERIAL_BOUNDS.maxX && z >= AERIAL_BOUNDS.minZ && z <= AERIAL_BOUNDS.maxZ;
 
 // ---------- small helpers --------------------------------------------------
 function rng(seed) {
@@ -268,67 +272,77 @@ export function buildScenery(scene, T, year = 1996) {
     arena: year >= 1995
   };
 
-  // --- harbour & land -----------------------------------------------------
+  // --- sky, harbour, the 1993 aerial as ground, land beyond the photo ------
   out.sky = makeSky(scene);
   out.water = makeWater(scene, new THREE.Vector3(-160, 260, 120));
-  // rock armour along Frank Kitts Park and Oriental Bay (wharves keep vertical edges)
-  makeRockWall(scene, COASTLINE.slice(7, 11), rand, onLand);
-  makeRockWall(scene, COASTLINE.slice(19, 22), rand, onLand);
-
-  const land = flatShape(COASTLINE, -0.06, new THREE.MeshStandardMaterial({ color: '#8f8c84', roughness: 1 }));
-  scene.add(land);
-  // wharf edge (vertical face along the coastline)
+  const layer = (color, n) =>
+    new THREE.MeshStandardMaterial({ color, roughness: 1, polygonOffset: n > 0, polygonOffsetFactor: -n, polygonOffsetUnits: -n * 4 });
   {
+    const B = AERIAL_BOUNDS;
+    const loader = new THREE.TextureLoader();
+    const map = loader.load('/aerial/wellington-1993.jpg');
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 8;
+    const mask = loader.load('/aerial/wellington-1993-landmask.png');
+    // world → photo: column u = -z/S + u0 (north), row v = x/S + v0 (east)
+    const uvOf = (x, z) => [(-z / S + AERIAL.u0) / AERIAL.width, 1 - (x / S + AERIAL.v0) / AERIAL.height];
+    const c = [
+      [B.minX, B.minZ],
+      [B.maxX, B.minZ],
+      [B.maxX, B.maxZ],
+      [B.minX, B.maxZ]
+    ];
     const pos = [];
-    for (let i = 0; i < COASTLINE.length - 4; i++) {
-      const [x0, z0] = COASTLINE[i];
-      const [x1, z1] = COASTLINE[i + 1];
-      pos.push(x0, -0.06, z0, x1, -0.06, z1, x0, -1.7, z0, x1, -0.06, z1, x1, -1.7, z1, x0, -1.7, z0);
+    const uv = [];
+    for (const k of [0, 3, 2, 0, 2, 1]) {
+      pos.push(c[k][0], -0.05, c[k][1]);
+      uv.push(...uvOf(c[k][0], c[k][1]));
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.computeVertexNormals();
-    scene.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: '#5b554c', side: THREE.DoubleSide })));
-  }
-
-  // grass inside the circuit (Frank Kitts Park etc.)
-  // ground layers use polygonOffset so they never z-fight with the land plane
-  const layer = (color, n) =>
-    new THREE.MeshStandardMaterial({ color, roughness: 1, polygonOffset: true, polygonOffsetFactor: -n, polygonOffsetUnits: -n * 4 });
-  const grassMat = layer('#5f8a45', 1);
-  const carparkMat = layer('#6e6d69', 1);
-  const innerGrass = layer('#5f8a45', 2);
-  const innerCarpark = layer('#6e6d69', 2);
-  // Waterfront strip between Jervois Quay and the harbour: Frank Kitts Park from 1990, carparks before
-  const WATERFRONT = [
-    jq(30, 8),
-    [34, -250],
-    [52, -170],
-    [80, -110],
-    [108, -55],
-    [118, -20],
-    [150, -5],
-    [158, 40],
-    [166, 50],
-    [170, 104],
-    [450, 96],
-    [450, 290],
-    [200, 290],
-    jq(560, 8)
-  ];
-  scene.add(flatShape(WATERFRONT, -0.04, Y.frankKitts ? layer('#b8b1a4', 1) : carparkMat));
-  scene.add(flatShape(T.loopPoly, -0.03, Y.frankKitts || T.id === 'original' ? innerGrass : innerCarpark));
-  // Civic Square paving
-  if (Y.civicSquare) {
-    const c = jq(270, -60);
-    const sq = new THREE.Mesh(
-      new THREE.PlaneGeometry(60, 55),
-      layer('#b5a58c', 3)
+    if (g.attributes.normal.getY(0) < 0) {
+      g.index = null;
+      const p = g.attributes.position.array;
+      for (let i = 0; i < p.length; i += 9) for (let k = 0; k < 3; k++) [p[i + 3 + k], p[i + 6 + k]] = [p[i + 6 + k], p[i + 3 + k]];
+      const u = g.attributes.uv.array;
+      for (let i = 0; i < u.length; i += 6) for (let k = 0; k < 2; k++) [u[i + 2 + k], u[i + 4 + k]] = [u[i + 4 + k], u[i + 2 + k]];
+      g.computeVertexNormals();
+    }
+    const ground = new THREE.Mesh(
+      g,
+      new THREE.MeshStandardMaterial({ map, alphaMap: mask, alphaTest: 0.5, roughness: 1, color: '#e4e2dc' })
     );
-    sq.rotation.x = -Math.PI / 2;
-    sq.position.set(c[0], -0.02, c[1]);
-    sq.receiveShadow = true;
-    scene.add(sq);
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // land outside the photo (neutral urban ground)
+    const outer = layer('#a29d92', 0);
+    const R = 6000;
+    for (const poly of [
+      [[-R, -R], [B.minX, -R], [B.minX, R], [-R, R]], // west
+      [[B.minX, B.maxZ], [R, B.maxZ], [R, R], [B.minX, R]], // south
+      [[B.minX, -R], [NORTH_SHORE_X, -R], [NORTH_SHORE_X, B.minZ], [B.minX, B.minZ]], // north
+      EAST_LAND.map(([x, z]) => [x, Math.min(z, B.maxZ)]) // east (Te Papa / Clyde Quay)
+    ])
+      scene.add(flatShape(poly, -0.07, outer));
+
+    // rock armour where the photo shows a rocky seawall (Frank Kitts, the Te Papa reclamation)
+    const boxes = [
+      [PX(1690, 1680), PX(2360, 1780)],
+      [PX(1000, 2590), PX(1320, 2871)]
+    ].map(([a, b]) => [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])]);
+    const segs = [];
+    for (const w of WATER)
+      for (let i = 0; i < w.length; i++) {
+        const p = w[i];
+        const q = w[(i + 1) % w.length];
+        const mx = (p[0] + q[0]) / 2;
+        const mz = (p[1] + q[1]) / 2;
+        if (boxes.some(([x0, x1, z0, z1]) => mx > x0 && mx < x1 && mz > z0 && mz < z1)) segs.push([p, q]);
+      }
+    makeRockWall(scene, segs, rand, onLand, (x, z) => T.distTo(x, z) > W / 2 + 2.5);
   }
 
   // --- road ----------------------------------------------------------------
@@ -509,51 +523,60 @@ export function buildScenery(scene, T, year = 1996) {
   }
 
   // --- pedestrian bridges over Jervois Quay -------------------------------
-  function bridge(s, latFrom, latTo, h, color, banner) {
-    bridgeAt(Math.floor(T.distOfJq(s) / T.ds), latFrom, latTo, h, color, banner);
-  }
-  function bridgeAt(i, latFrom, latTo, h, color, banner) {
+  // lat is measured from the track centre at sample i (+ = driver's right)
+  function bridgeAt(i, latFrom, latTo, h, color, piers, banner) {
     const p = T.samples[i];
     const n = T.normals[i];
     const t = T.tangents[i];
     const g = new THREE.Group();
     const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.8 });
     const span = Math.abs(latTo - latFrom);
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(span, 0.9, 5), mat);
+    const mid = (latFrom + latTo) / 2;
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(span, 0.9, 4.5), mat);
     deck.position.y = h;
     deck.castShadow = true;
     g.add(deck);
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(span, 1.1, 0.15), mat);
-    rail.position.set(0, h + 1, 2.4);
-    g.add(rail);
-    const rail2 = rail.clone();
-    rail2.position.z = -2.4;
-    g.add(rail2);
-    const lo = Math.min(latFrom, latTo) + 1;
-    const hi = Math.max(latFrom, latTo) - 1;
-    for (const l of [-29.5, -W / 2 - 3, W / 2 + 3, 29.5].filter((l) => l > lo && l < hi)) {
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(1.2, h, 1.2), mat);
-      pier.position.set(-(l - (latFrom + latTo) / 2), h / 2, 0);
+    for (const z of [2.15, -2.15]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(span, 1.1, 0.15), mat);
+      rail.position.set(0, h + 1, z);
+      g.add(rail);
+    }
+    for (const l of piers) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(1.0, h, 1.0), mat);
+      pier.position.set(-(l - mid), h / 2, 0); // local x = −lateral
       g.add(pier);
     }
     if (banner) {
       const bm = new THREE.MeshBasicMaterial({ map: bannerTex(...banner) });
-      for (const z of [2.55, -2.55]) {
-        const b = new THREE.Mesh(new THREE.PlaneGeometry(span * 0.9, 1.6), bm);
+      for (const z of [2.3, -2.3]) {
+        const b = new THREE.Mesh(new THREE.PlaneGeometry(span * 0.85, 1.6), bm);
         b.position.set(0, h + 0.1, z);
         if (z < 0) b.rotation.y = Math.PI;
         g.add(b);
       }
     }
-    const mid = (latFrom + latTo) / 2;
     g.position.set(p.x + n.x * mid, 0, p.z + n.z * mid);
     g.rotation.y = Math.atan2(t.x, t.z);
     scene.add(g);
   }
-  bridge(182, -40, 26, 6.2, '#9a9286'); // Harris St footbridge
-  if (Y.cityToSea) bridge(236, -48, 46, 6.8, '#c8b48a'); // City to Sea bridge (1994)
+  // over both Jervois carriageways, located from the southbound lane (city side = +lat)
+  const overJervois = (u, h, color, extraCity = 0, extraHarbour = 0) => {
+    const [x, z] = J(u, -LANE);
+    const i = T.nearestGlobal(x, z);
+    if (T.lateral(x, z, i) ** 2 > 4) return; // that carriageway isn't part of this layout here
+    const sbIsRight = T.tangents[i].z > 0; // heading south: right (+lat) is the city side
+    const c = sbIsRight ? 1 : -1;
+    const city = c * (W / 2 + 3 + extraCity);
+    const harbour = -c * (2 * LANE + W / 2 + 3 + extraHarbour);
+    bridgeAt(i, harbour, city, 6.2, color, [c * (W / 2 + 1.5), -c * LANE, -c * (2 * LANE + W / 2 + 1.5)]);
+  };
+  overJervois(1745, 6.2, '#9a9286'); // footbridge by the octagon towers
+  if (Y.cityToSea) overJervois(1495, 6.8, '#c8b48a', 18, 30); // City to Sea bridge (1994)
   const dunlop = T.corners.find((c) => c.name === 'Dunlop Bridge');
-  if (dunlop) bridgeAt(dunlop.sample, -31, 10, 5.6, '#2a2a2a', ['DUNLOP', '#ffd200', '#111111']);
+  if (dunlop) {
+    const c = T.tangents[dunlop.sample].z < 0 ? 1 : -1; // northbound: right (+) is the harbour side
+    bridgeAt(dunlop.sample, c * (W / 2 + 3), -c * (2 * LANE + W / 2 + 3), 5.6, '#2a2a2a', [c * (W / 2 + 1.5), -c * LANE, -c * (2 * LANE + W / 2 + 1.5)], ['DUNLOP', '#ffd200', '#111111']);
+  }
 
   // big hoardings on scaffolding behind the fence on the start straight (cf. 1990 start photo)
   {
@@ -568,7 +591,7 @@ export function buildScenery(scene, T, year = 1996) {
       const i = Math.floor(((k * 55 + 25) % T.length) / T.ds);
       const p = T.samples[i];
       const n = T.normals[i];
-      const lat = W / 2 + 3.2; // city side on the start straight
+      const lat = W / 2 + 3.2; // driver's right = city side on the southbound start straight
       const g = new THREE.Group();
       const face = new THREE.Mesh(new THREE.PlaneGeometry(14, 2.6), new THREE.MeshBasicMaterial({ map: bannerTex(...bd) }));
       face.position.y = 3.2;
@@ -584,8 +607,7 @@ export function buildScenery(scene, T, year = 1996) {
     });
   }
 
-  out.sceneryStart = scene.children.length; // everything after here is off-track scenery (audited in tests)
-  // --- landmarks (approximate 1990s waterfront) ---------------------------
+  // --- buildings traced from the 1993 aerial --------------------------------
   const avoid = []; // {x,z,r} where procedural buildings must not go
   const lmMat = (c, r = 0.85, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
   const addMesh = (geo, mat, x, y, z, ry = 0) => {
@@ -597,210 +619,169 @@ export function buildScenery(scene, T, year = 1996) {
     scene.add(m);
     return m;
   };
-  const jqRot = JQ_ROT;
-
-  // Key buildings on the city side of the start straight (from the 1990 start photo)
   {
-    const face = Math.atan2(0.866, -0.5); // local +z toward the harbour
-    const place = (grp, s, depth) => {
-      const [x, z] = jq(s, -(30 + depth / 2));
-      grp.position.set(x, 0, z);
-      grp.rotation.y = face;
-      scene.add(grp);
-      avoid.push({ x, z, r: grp.userData.width / 2 + 8 });
+    // heritage facades face the nearest of Jervois/Customhouse Quay or Cable St
+    const face = (x, z) => {
+      const a = J(-z / S + AERIAL.u0, 0);
+      return a;
     };
-    place(mansardBuilding({ cols: 9, floors: 4 }), 98, 18);
-    place(bandedBrickBuilding({ cols: 7, floors: 6 }), 128, 16);
-    place(modernBlock({ cols: 8, floors: 7 }), 156, 18);
-    place(bandedBrickBuilding({ cols: 6, floors: 5 }), 62, 16);
-    place(modernBlock({ cols: 6, floors: 9 }), 32, 18);
-  }
+    // push footprints back so they sit behind the barriers and footpath
+    const keepClear = (pts, radius = 0) => {
+      const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+      const cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+      return pts.map(([x, z]) => {
+        for (let it = 0; it < 4; it++) {
+          const i = T.nearestGlobal(x, z);
+          const need = W / 2 + 3 + radius;
+          const lat = T.lateral(x, z, i);
+          if (Math.abs(lat) >= need) break;
+          const side = Math.sign(T.lateral(cx, cz, i)) || 1; // stay on the building's own side
+          const n = T.normals[i];
+          const mv = side * need - lat;
+          x += n.x * mv;
+          z += n.z * mv;
+        }
+        return [x, z];
+      });
+    };
+    const city = buildTracedCity(scene, year, face, keepClear);
+    avoid.push(...city.avoid);
 
-  // Michael Fowler Centre — brick octagon beside Jervois Quay
-  {
-    const [x, z] = jq(352, -42);
-    addMesh(new THREE.CylinderGeometry(24, 28, 14, 8), lmMat('#8b5641'), x, 7, z, Math.PI / 8);
-    addMesh(new THREE.CylinderGeometry(14, 24, 7, 8), lmMat('#6d6a64'), x, 17.5, z, Math.PI / 8);
-    avoid.push({ x, z, r: 38 });
-  }
-  // Town Hall
-  {
-    const [x, z] = jq(318, -100);
-    addMesh(new THREE.BoxGeometry(34, 20, 26), lmMat('#d9cfb5'), x, 10, z, jqRot);
-    addMesh(new THREE.BoxGeometry(6, 30, 6), lmMat('#d9cfb5'), x - 14, 15, z - 6, jqRot);
-    avoid.push({ x, z, r: 30 });
-  }
-  // Central Library (1991) — older library block before that
-  if (!Y.library) {
-    const [x, z] = jq(232, -112);
-    addMesh(new THREE.BoxGeometry(50, 16, 30), lmMat('#a8a090'), x, 8, z, jqRot);
-    avoid.push({ x, z, r: 40 });
-  } else {
-    const [x, z] = jq(232, -112);
-    addMesh(new THREE.BoxGeometry(64, 20, 34), lmMat('#cfc8bd'), x, 10, z, jqRot);
-    // nikau palm columns along the front
-    const col = new THREE.CylinderGeometry(0.5, 0.7, 13, 8);
-    const crown = new THREE.ConeGeometry(3.2, 2.2, 8);
-    for (let k = -3; k <= 3; k++) {
-      const [cx, cz] = jq(232 + k * 9, -88);
-      addMesh(col, lmMat('#c7c0a6', 0.6, 0.4), cx, 6.5, cz);
-      addMesh(crown, lmMat('#8d8a6a', 0.6, 0.5), cx, 13.5, cz);
+    // BP House: the green-and-gold BP shield on the roof, facing the harbour and the circuit
+    const bp = city.byName.get('BP House');
+    if (bp?.box) {
+      const shield = canvasTex(
+        512,
+        600,
+        (c, w, h) => {
+          const path = () => {
+            c.beginPath();
+            c.moveTo(w * 0.06, h * 0.04);
+            c.lineTo(w * 0.94, h * 0.04);
+            c.lineTo(w * 0.94, h * 0.55);
+            c.quadraticCurveTo(w * 0.94, h * 0.85, w * 0.5, h * 0.97);
+            c.quadraticCurveTo(w * 0.06, h * 0.85, w * 0.06, h * 0.55);
+            c.closePath();
+          };
+          c.clearRect(0, 0, w, h);
+          path();
+          c.fillStyle = '#f5d000';
+          c.fill();
+          c.save();
+          c.translate(w / 2, h / 2);
+          c.scale(0.88, 0.9);
+          c.translate(-w / 2, -h / 2);
+          path();
+          c.fillStyle = '#007a3d';
+          c.fill();
+          c.restore();
+          c.fillStyle = '#f5d000';
+          c.font = '900 250px Arial Black, Arial';
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillText('BP', w / 2, h * 0.46);
+        },
+        false
+      );
+      const signMat = new THREE.MeshBasicMaterial({ map: shield, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide, toneMapped: false });
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(11, 13), signMat);
+      sign.position.set(bp.box.cx, bp.h + 8, bp.box.cz);
+      sign.rotation.y = Math.atan2(1, 0); // broadside to Customhouse Quay (east–west view)
+      scene.add(sign);
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.2, 9), lmMat('#8f8d86'));
+      frame.position.set(bp.box.cx, bp.h + 1.2, bp.box.cz);
+      scene.add(frame);
     }
-    avoid.push({ x, z, r: 45 });
   }
-  avoid.push({ x: jq(270, -60)[0], z: jq(270, -60)[1], r: 38 }); // Civic Square
 
-  // Queens Wharf Events Centre (opened 1995)
+  // Queens Wharf Events Centre (opened 1995) on the root of Queens Wharf
   if (Y.arena) {
-    const x = 0, z = -292;
-    addMesh(new THREE.BoxGeometry(56, 15, 40), lmMat('#dfe3e6'), x, 7.5, z, 0.35);
-    addMesh(new THREE.CylinderGeometry(26, 26, 40, 16, 1, false, 0, Math.PI), lmMat('#9aa7b0', 0.5, 0.5), x, 15, z, 0.35).rotation.set(0, 0.35, Math.PI / 2);
+    const pts = [PX(2390, 1660), PX(2720, 1660), PX(2720, 1805), PX(2390, 1805)];
+    const cx = pts.reduce((s, p) => s + p[0], 0) / 4;
+    const cz = pts.reduce((s, p) => s + p[1], 0) / 4;
+    const len = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]);
+    const dep = Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]);
+    const ang = Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]);
+    addMesh(new THREE.BoxGeometry(len, 12, dep), lmMat('#dfe3e6'), cx, 6, cz, -ang);
+    const roof = addMesh(new THREE.CylinderGeometry(dep / 2, dep / 2, len, 24, 1, false, 0, Math.PI), lmMat('#9aa7b0', 0.5, 0.5), cx, 12, cz);
+    roof.rotation.set(0, -ang, Math.PI / 2);
+    roof.scale.set(1, 1, 0.35);
+    avoid.push({ x: cx, z: cz, r: 70 });
   }
-  // Academy of Fine Arts, gold dome
-  {
-    const x = -92, z = -300;
-    addMesh(new THREE.BoxGeometry(18, 9, 14), lmMat('#e8e1cf'), x, 4.5, z, 0.5);
-    addMesh(new THREE.SphereGeometry(4.5, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), lmMat('#d4a72c', 0.3, 0.9), x, 9, z);
-  }
-  // Harbour board sheds along the waterfront
-  {
-    const shed = (x, z, ry, l = 44) => {
-      addMesh(new THREE.BoxGeometry(16, 8, l), lmMat('#c9b48e'), x, 4, z, ry);
-      // gable roof: triangular prism along the shed's T.length
-      const rg = new THREE.CylinderGeometry(9.2, 9.2, l, 3, 1);
-      rg.rotateX(-Math.PI / 2); // prism axis along z, apex up
-      rg.scale(1, 0.45, 1);
-      addMesh(rg, lmMat('#7a7b78', 0.6, 0.3), x, 8 + 4.1 * 0.45 * 0.5, z, ry);
-    };
-    if (T.distTo(108, 112) > 40) {
-      shed(108, 112, 0.05); // Shed 22 (moved off the 1985–92 track)
-      avoid.push({ x: 108, z: 112, r: 28 });
-    }
-    shed(-140, -380, 1.1, 50); // Queens Wharf sheds
-    shed(-90, -420, 1.1, 40);
-  }
-  // Pre-Te Papa: harbour board warehouses and yards on the site
-  if (!Y.tePapa) {
-    const wh = lmMat('#9a5a44');
-    for (const [x, z, l] of [
-      [300, 222, 70],
-      [370, 205, 50],
-      [305, 268, 60]
-    ]) {
-      addMesh(new THREE.BoxGeometry(l, 12, 18), wh, x, 6, z, 0.03);
-      const rg = new THREE.CylinderGeometry(10.4, 10.4, l, 3, 1);
-      rg.rotateZ(Math.PI / 2);
-      rg.rotateX(Math.PI);
-      rg.scale(1, 0.35, 1);
-      addMesh(rg, lmMat('#6f706c', 0.6, 0.3), x, 12 + 1.8, z, 0.03);
-      avoid.push({ x, z, r: l / 2 + 6 });
-    }
-  }
-  // Te Papa — under construction 1993–98
-  else {
-    const cx = 318, cz = 225;
-    const dirt = new THREE.Mesh(new THREE.PlaneGeometry(170, 140), layer('#8b7a5c', 3));
-    dirt.rotation.x = -Math.PI / 2;
-    dirt.position.set(cx, -0.01, cz);
-    dirt.receiveShadow = true;
-    scene.add(dirt);
+
+  // Te Papa — under construction 1993–98 on the old Taranaki St wharf
+  if (Y.tePapa) {
+    const [x0, z0] = PX(860, 2200);
+    const [x1, z1] = PX(1160, 2680);
+    const cx = (x0 + x1) / 2;
+    const cz = (z0 + z1) / 2;
+    const sx = Math.abs(x1 - x0);
+    const sz = Math.abs(z1 - z0);
     const conc = lmMat('#b8b4aa');
-    for (let fl = 0; fl < 4; fl++) {
-      const w = 130 - fl * 22;
-      addMesh(new THREE.BoxGeometry(w, 0.6, 90 - fl * 12), conc, cx, 5 + fl * 5.5, cz);
-    }
+    for (let fl = 0; fl < 4; fl++) addMesh(new THREE.BoxGeometry(sx * (0.9 - fl * 0.15), 0.6, sz * (0.85 - fl * 0.12)), conc, cx, 5 + fl * 5.5, cz);
     const colG = new THREE.BoxGeometry(0.8, 22, 0.8);
-    for (let a = -60; a <= 60; a += 15)
-      for (let b = -40; b <= 40; b += 20) if (rand() > 0.15) addMesh(colG, conc, cx + a, 11, cz + b);
-    // tower cranes
+    for (let a = -0.4; a <= 0.4; a += 0.1)
+      for (let b = -0.35; b <= 0.35; b += 0.175) if (rand() > 0.15) addMesh(colG, conc, cx + a * sx, 11, cz + b * sz);
     const crane = (x, z, ry) => {
       const yel = lmMat('#e0b31b', 0.6, 0.4);
       addMesh(new THREE.BoxGeometry(2.2, 52, 2.2), yel, x, 26, z);
-      const jib = addMesh(new THREE.BoxGeometry(60, 1.6, 1.6), yel, x + 14 * Math.cos(ry), 52, z - 14 * Math.sin(ry), ry);
-      jib.castShadow = true;
+      addMesh(new THREE.BoxGeometry(60, 1.6, 1.6), yel, x + 14 * Math.cos(ry), 52, z - 14 * Math.sin(ry), ry);
       addMesh(new THREE.BoxGeometry(5, 4, 4), lmMat('#ececec'), x, 49, z, ry);
     };
-    crane(285, 200, 0.4);
-    crane(360, 255, 2.4);
-    // site hoarding
-    const hoard = lmMat('#2d5f8a');
-    addMesh(new THREE.BoxGeometry(170, 2.4, 0.3), hoard, cx, 1.2, cz - 70);
-    addMesh(new THREE.BoxGeometry(170, 2.4, 0.3), hoard, cx, 1.2, cz + 70);
-    avoid.push({ x: cx, z: cz, r: 95 });
-  }
-  // Hikitia, the old floating crane, at Taranaki St wharf
-  {
-    const x = 186, z = 78;
-    addMesh(new THREE.BoxGeometry(11, 4, 50), lmMat('#2c3e50'), x, -0.6, z);
-    addMesh(new THREE.BoxGeometry(9, 4, 12), lmMat('#e8e4da'), x, 3, z + 14);
-    addMesh(new THREE.BoxGeometry(2.4, 24, 2.4), lmMat('#b03a2e'), x, 12, z - 8);
-    const boom = addMesh(new THREE.BoxGeometry(1.6, 1.6, 38), lmMat('#b03a2e'), x, 26, z - 20);
-    boom.rotation.x = 0.35;
-  }
-  // a couple of moored vessels
-  addMesh(new THREE.BoxGeometry(14, 6, 70), lmMat('#8c1c1c'), 330, -0.4, 60, 1.52);
-  addMesh(new THREE.BoxGeometry(12, 5, 24), lmMat('#f0f0f0'), 335, 4, 60, 1.52);
-  addMesh(new THREE.BoxGeometry(9, 4, 40), lmMat('#1b3a5c'), 120, -0.4, -260, 0.5);
-  // Overseas Passenger Terminal, Clyde Quay
-  {
-    addMesh(new THREE.BoxGeometry(30, 12, 90), lmMat('#e6e6e0'), 640, 6, 40, 0.15);
-    addMesh(new THREE.ConeGeometry(16, 14, 4), lmMat('#7a6d62'), 640, 19, 40, Math.PI / 4);
+    crane(cx - sx * 0.25, cz - sz * 0.2, 0.4);
+    crane(cx + sx * 0.25, cz + sz * 0.25, 2.4);
+    avoid.push({ x: cx, z: cz, r: Math.max(sx, sz) / 2 + 10 });
   }
 
-  // Frank Kitts Park / carparks, BP House
-  {
-    const clear = (x, z, r) => T.distTo(x, z) > W / 2 + 2.5 + r;
-    const fk = buildFrankKitts(scene, year, rand, clear, onLand);
-    avoid.push(...fk.avoid);
-    avoid.push(buildBPHouse(scene, year));
-  }
+  // Overseas Passenger Terminal on Clyde Quay Wharf (beyond the photo)
+  addMesh(new THREE.BoxGeometry(28, 12, 150), lmMat('#e6e6e0'), 611, 6, 120);
+  addMesh(new THREE.ConeGeometry(15, 12, 4), lmMat('#7a6d62'), 611, 18, 120, Math.PI / 4);
+  avoid.push({ x: 611, z: 120, r: 80 });
 
-  // CBD towers (1990s skyline, approximate)
-  const towers = [
-    Y.majestic && { x: -430, z: -170, w: 30, d: 30, h: 116, c: '#8796a0', glass: true }, // Majestic Centre (1991)
-    { x: -380, z: -420, w: 34, d: 34, h: 103, c: '#3b3330', glass: true }, // BNZ Centre
-    { x: -330, z: -560, w: 26, d: 30, h: 90, c: '#5e6e74', glass: true }, // State Insurance
-    { x: -300, z: -260, w: 28, d: 28, h: 84, c: '#b9b2a2', glass: false },
-    { x: -260, z: -120, w: 26, d: 34, h: 70, c: '#a59a83', glass: true },
-    { x: -500, z: -330, w: 30, d: 30, h: 95, c: '#7f97a3', glass: true },
-    { x: -250, z: 30, w: 24, d: 30, h: 58, c: '#d9d1c1', glass: false },
-    { x: -560, z: -80, w: 28, d: 28, h: 78, c: '#9fb3bd', glass: true },
-    { x: -240, z: -360, w: 26, d: 26, h: 66, c: '#c9c2b4', glass: false }
-  ];
+  // Parliament grounds at the north end: the Beehive and the Old Government Buildings
+  {
+    const [bx, bz] = PX(4835, 1100);
+    const r = 85 * S;
+    const ring = lmMat('#d9d4c8');
+    for (let k = 0; k < 10; k++) {
+      const rr = r * (1 - k * 0.035);
+      addMesh(new THREE.CylinderGeometry(rr, rr, 3.6, 32), k % 2 ? ring : lmMat('#7e8a90', 0.4, 0.3), bx, 1.8 + k * 3.6, bz);
+    }
+    addMesh(new THREE.CylinderGeometry(r * 0.55, r * 0.64, 6, 32), lmMat('#8e7c63'), bx, 39, bz);
+    avoid.push({ x: bx, z: bz, r: r + 10 });
+    const ogb = [PX(4000, 1300), PX(4400, 1300), PX(4400, 1600), PX(4000, 1600)];
+    const ox = (ogb[0][0] + ogb[2][0]) / 2;
+    const oz = (ogb[0][1] + ogb[2][1]) / 2;
+    addMesh(new THREE.BoxGeometry(Math.abs(ogb[2][0] - ogb[0][0]) * 0.8, 16, Math.abs(ogb[2][1] - ogb[0][1]) * 0.8), lmMat('#e3d9c2'), ox, 8, oz);
+    addMesh(new THREE.ConeGeometry(Math.abs(ogb[2][0] - ogb[0][0]) * 0.55, 6, 4), lmMat('#a14f3f'), ox, 19, oz, Math.PI / 4);
+    avoid.push({ x: ox, z: oz, r: 80 });
+  }
 
   // --- procedural city blocks ----------------------------------------------
   const solidGeos = [];
   const glassGeos = [];
-  for (const t of towers.filter(Boolean)) {
-    if (T.distTo(t.x, t.z) < 30) continue;
-    (t.glass ? glassGeos : solidGeos).push(buildingBox(t.w, t.h, t.d, t.x, t.z, jqRot, t.c));
-    avoid.push({ x: t.x, z: t.z, r: Math.max(t.w, t.d) * 0.9 });
-  }
 
+  // Outside the 1993 photo only — inside it, the traced buildings and the photo itself stand in.
+  const jqRot = 0.17;
   const CELL = 30;
-  for (let gx = -1000; gx <= 900; gx += CELL) {
-    for (let gz = -900; gz <= 1000; gz += CELL) {
-      // rotate grid to Jervois Quay alignment for the CBD feel
+  for (let gx = -1500; gx <= 1500; gx += CELL) {
+    for (let gz = -1700; gz <= 1300; gz += CELL) {
       const jx = gx + (rand() - 0.5) * 8;
       const jz = gz + (rand() - 0.5) * 8;
       const x = jx * Math.cos(-jqRot) - jz * Math.sin(-jqRot);
       const z = jx * Math.sin(-jqRot) + jz * Math.cos(-jqRot);
-      if (!onLand(x, z)) continue;
+      if (insideAerial(x, z) || !onLand(x, z)) continue;
       const w = 14 + rand() * 12;
       const d = 14 + rand() * 12;
       // whole footprint (half-diagonal) must clear the barriers + footpath
       if (T.distTo(x, z) < W / 2 + 6 + Math.hypot(w, d) / 2) continue;
       if (pointInPoly(x, z, T.loopPoly)) continue;
-      if (z < -240 && x > -200) continue; // open wharf area
-      // nothing between Jervois Quay and the harbour (waterfront strip)
-      if ((x + 160) * 0.866 + (z + 270) * -0.5 > 8 && z < 290) continue;
-      if (x > 440 && z < 230) continue; // Chaffers / OPT area
       if (avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r)) continue;
       if (rand() < 0.12) continue; // the odd carpark / gap
       // CBD is north-west; Te Aro south; height falls off with distance
-      const cbd = Math.max(0, 1 - Math.hypot(x + 380, z + 250) / 650);
-      const dist = Math.hypot(x, z);
-      if (dist > 1300) continue;
+      const cbd = Math.max(0, 1 - Math.hypot(x + 250, z + 350) / 900);
+      const dist = Math.hypot(x, z + 200);
+      if (dist > 1700) continue;
       let h = 7 + rand() * 12 + cbd * cbd * (20 + rand() * 55);
       if (dist > 800) h *= 0.6;
       const glass = cbd > 0.4 && rand() < 0.45;
@@ -833,21 +814,30 @@ export function buildScenery(scene, T, year = 1996) {
     geos.forEach((g) => g.dispose());
   }
 
-  // --- street trees along Cable St ---------------------------------------------
+  // --- trees, placed where the 1993 photo shows them -------------------------
   {
-    const spots = [];
-    for (let d = 0; d < T.length; d += 20) {
-      const i = Math.floor(d / T.ds);
-      const p = T.samples[i];
-      if (p.z < 250) continue; // Cable St only
-      const n = T.normals[i];
-      for (const lat of [-(W / 2 + 8), W / 2 + 8]) {
-        const x = p.x + n.x * lat;
-        const z = p.z + n.z * lat;
-        if (T.distTo(x, z) > W / 2 + 7 && !pointInPoly(x, z, T.loopPoly)) spots.push([x, z, 0.85 + rand() * 0.25]);
+    const groups = [
+      // [u0, u1, v0, v1, count, kind] in aerial px
+      [950, 1240, 1480, 1630, 26, 'street'], // verges at the Jervois / Cable St junction
+      [1780, 2290, 1505, 1690, Y.frankKitts ? 40 : 0, 'park'], // Frank Kitts Park
+      [1300, 1450, 1590, 1820, 10, 'park'], // lawn beside the lagoon
+      [1400, 1620, 1120, 1440, 6, 'street'], // Civic Square
+      [4350, 4925, 1050, 1550, 60, 'park'], // Parliament grounds
+      [3600, 3800, 1680, 1760, 6, 'street'] // Customhouse Quay plaza
+    ];
+    const park = [];
+    const street = [];
+    for (const [u0, u1, v0, v1, n, kind] of groups) {
+      for (let k = 0, tries = 0; k < n && tries < n * 20; tries++) {
+        const [x, z] = PX(u0 + rand() * (u1 - u0), v0 + rand() * (v1 - v0));
+        if (!onLand(x, z) || T.distTo(x, z) < W / 2 + (kind === 'park' ? 7 : 4.5)) continue;
+        if (avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r)) continue;
+        (kind === 'park' ? park : street).push([x, z, 0.8 + rand() * 0.4]);
+        k++;
       }
     }
-    plantTrees(scene, spots, [streetTreeGeometry, streetTreeGeometry], rand);
+    plantTrees(scene, park, [pohutukawaGeometry, pohutukawaGeometry, cabbageTreeGeometry], rand);
+    plantTrees(scene, street, [streetTreeGeometry, streetTreeGeometry], rand);
   }
 
   // --- street lights along the circuit ------------------------------------
@@ -899,16 +889,17 @@ export function buildScenery(scene, T, year = 1996) {
       m.scale.y = 0.7;
       scene.add(m);
     };
-    hill(1050, 650, 520, 230); // Mt Victoria
-    hill(1500, 1200, 700, 260);
-    hill(-1400, -300, 750, 260); // Kelburn
-    hill(-1300, 700, 650, 220); // Brooklyn / Aro Valley hills
-    hill(-1200, -1200, 700, 280); // Tinakori / Wadestown
-    hill(200, 1700, 900, 300);
-    // across the harbour (Eastbourne / Hutt hills)
-    hill(3500, -3000, 1800, 420, 14);
-    hill(500, -4200, 2000, 450, 14);
-    hill(-2600, -3400, 1600, 400, 12);
+    hill(1150, 1000, 520, 196); // Mt Victoria (SE of the waterfront)
+    hill(1700, 1700, 700, 240);
+    hill(-1350, -250, 750, 260); // Kelburn (behind the CBD)
+    hill(-1100, 1400, 650, 220); // Brooklyn / Aro Valley
+    hill(-1200, -1500, 700, 280); // Tinakori / Wadestown
+    hill(200, 2100, 900, 300);
+    // across the harbour: Hutt hills to the north-east, Miramar to the east
+    hill(4200, -4200, 1800, 420, 14);
+    hill(1200, -6200, 2000, 450, 14);
+    hill(-2600, -3600, 1600, 400, 12);
+    hill(3600, 1200, 1200, 200, 12);
   }
 
   out.sceneryEnd = scene.children.length;
