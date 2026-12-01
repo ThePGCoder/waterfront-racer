@@ -1,51 +1,60 @@
 <!-- src/routes/+page.svelte  [codebase: waterfront-racer] -->
 <script>
-  import { onMount } from 'svelte';
-  import { Game, trackOutline } from '$lib/game/Game.js';
+  import { onMount, onDestroy } from 'svelte';
+  import * as THREE from 'three';
+  import { Game } from '$lib/game/Game.js';
+  import { MODELS, LIVERIES, makeCarMesh } from '$lib/game/car.js';
+  import { YEARS, WINNERS, LAYOUTS, layoutForYear } from '$lib/game/track.js';
 
   let canvas;
   let mapCanvas;
+  let previewCanvas;
   let hud = $state(null);
-  let started = $state(false);
+  let inMenu = $state(true);
+  let year = $state(1990);
+  let model = $state('m3');
   let game;
+  let outline = [];
 
   const fmt = (t) => {
     if (t == null) return '--:--.---';
     const m = Math.floor(t / 60);
-    const s = (t % 60).toFixed(3).padStart(6, '0');
-    return `${m}:${s}`;
+    return `${m}:${(t % 60).toFixed(3).padStart(6, '0')}`;
   };
 
-  // minimap projection (rotate so Jervois Quay runs up the screen)
-  const outline = trackOutline(6);
+  // ---------------- minimap ----------------
   const ROT = -Math.atan2(0.5, 0.866) + Math.PI;
   const proj = (x, z) => [x * Math.cos(ROT) - z * Math.sin(ROT), x * Math.sin(ROT) + z * Math.cos(ROT)];
-  const P = outline.map(([x, z]) => proj(x, z));
-  const minX = Math.min(...P.map((p) => p[0]));
-  const maxX = Math.max(...P.map((p) => p[0]));
-  const minY = Math.min(...P.map((p) => p[1]));
-  const maxY = Math.max(...P.map((p) => p[1]));
   const MW = 170;
-  const MH = 220;
-  const scale = Math.min((MW - 20) / (maxX - minX), (MH - 20) / (maxY - minY));
-  const toMap = (x, z) => {
-    const [a, b] = proj(x, z);
-    return [10 + (a - minX) * scale, 10 + (b - minY) * scale];
-  };
-
+  const MH = 230;
+  let toMap = (x, z) => [0, 0];
+  function setupMap(pts) {
+    const P = pts.map(([x, z]) => proj(x, z));
+    const minX = Math.min(...P.map((p) => p[0]));
+    const maxX = Math.max(...P.map((p) => p[0]));
+    const minY = Math.min(...P.map((p) => p[1]));
+    const maxY = Math.max(...P.map((p) => p[1]));
+    const scale = Math.min((MW - 20) / (maxX - minX), (MH - 20) / (maxY - minY));
+    const ox = (MW - (maxX - minX) * scale) / 2;
+    const oy = (MH - (maxY - minY) * scale) / 2;
+    toMap = (x, z) => {
+      const [a, b] = proj(x, z);
+      return [ox + (a - minX) * scale, oy + (b - minY) * scale];
+    };
+  }
   function drawMap(cars) {
     if (!mapCanvas) return;
     const g = mapCanvas.getContext('2d');
     g.clearRect(0, 0, MW, MH);
     g.lineJoin = 'round';
-    g.strokeStyle = 'rgba(255,255,255,0.9)';
-    g.lineWidth = 5;
     g.beginPath();
     outline.forEach(([x, z], k) => {
       const [u, v] = toMap(x, z);
       k ? g.lineTo(u, v) : g.moveTo(u, v);
     });
     g.closePath();
+    g.strokeStyle = 'rgba(255,255,255,0.9)';
+    g.lineWidth = 5;
     g.stroke();
     g.strokeStyle = 'rgba(30,30,30,0.9)';
     g.lineWidth = 2.5;
@@ -62,20 +71,93 @@
     }
   }
 
-  onMount(() => {
+  // ---------------- car preview turntable ----------------
+  let preview;
+  function startPreview() {
+    if (!previewCanvas || preview) return;
+    const renderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight('#ffffff', '#445', 1.6));
+    const key = new THREE.DirectionalLight('#fff', 2.2);
+    key.position.set(4, 6, 5);
+    scene.add(key);
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(3.4, 48), new THREE.MeshStandardMaterial({ color: '#2a2f38' }));
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+    const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
+    cam.position.set(5.6, 2.4, 5.6);
+    cam.lookAt(0, 0.6, 0);
+    preview = { renderer, scene, cam, car: null, shown: null, raf: 0 };
+    const loop = () => {
+      preview.raf = requestAnimationFrame(loop);
+      if (preview.shown !== model) {
+        if (preview.car) scene.remove(preview.car);
+        preview.car = makeCarMesh(LIVERIES.find((l) => l.model === model));
+        scene.add(preview.car);
+        preview.shown = model;
+      }
+      preview.car.rotation.y += 0.008;
+      const w = previewCanvas.clientWidth;
+      const h = previewCanvas.clientHeight;
+      if (previewCanvas.width !== Math.floor(w * renderer.getPixelRatio())) {
+        renderer.setSize(w, h, false);
+        cam.aspect = w / h;
+        cam.updateProjectionMatrix();
+      }
+      renderer.render(scene, cam);
+    };
+    loop();
+  }
+  function stopPreview() {
+    if (!preview) return;
+    cancelAnimationFrame(preview.raf);
+    preview.renderer.dispose();
+    preview = null;
+  }
+
+  function startRace() {
+    stopPreview();
+    inMenu = false;
+    hud = null;
+    game?.destroy();
     game = new Game(canvas, (h) => {
       hud = h;
       drawMap(h.map);
-    });
-    // handy for poking at things from the console
+    }, { year, model });
+    outline = game.outline();
+    setupMap(outline);
     window.__game = game;
-    return () => game.destroy();
+  }
+
+  function backToMenu() {
+    game?.destroy();
+    game = null;
+    hud = null;
+    inMenu = true;
+    requestAnimationFrame(startPreview);
+  }
+
+  onMount(() => {
+    startPreview();
+    const esc = (e) => {
+      if (e.key === 'Escape' && !inMenu) backToMenu();
+    };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
   });
+  onDestroy(() => {
+    stopPreview();
+    game?.destroy();
+  });
+
+  const layout = $derived(LAYOUTS[layoutForYear(year)]);
 </script>
 
 <canvas bind:this={canvas} class="view"></canvas>
 
-{#if hud}
+{#if hud && !inMenu}
   <div class="hud tl">
     <div class="pos">P{hud.position}<span>/{hud.cars}</span></div>
     <div class="row"><b>LAP</b> {hud.lap}/{hud.laps}</div>
@@ -83,14 +165,22 @@
     <div class="row dim"><b>LAST</b> {fmt(hud.lastLap)}</div>
     <div class="row dim"><b>BEST</b> {fmt(hud.bestLap)}</div>
     <div class="corner">{hud.corner}</div>
+    <div class="track">{hud.track}</div>
   </div>
 
   <div class="hud br">
+    <div class="tacho">
+      <div class="bar" style="width:{Math.min(100, (hud.rpm / hud.redline) * 100)}%" class:red={hud.rpm > hud.redline * 0.9}></div>
+    </div>
+    <div class="rpm">{hud.rpm} rpm · GEAR {hud.gear}</div>
+    {#if hud.boost !== null}
+      <div class="boost"><span style="width:{hud.boost * 100}%"></span></div>
+    {/if}
     <div class="speed">{hud.speed}<span>km/h</span></div>
-    <div class="gear">GEAR {hud.gear}</div>
+    <div class="carname">{hud.car}</div>
   </div>
 
-  <canvas class="map" bind:this={mapCanvas} width="170" height="220"></canvas>
+  <canvas class="map" bind:this={mapCanvas} width={MW} height={MH}></canvas>
 
   {#if hud.lights >= 0}
     <div class="lights">
@@ -99,34 +189,60 @@
       {/each}
     </div>
   {/if}
-
   {#if hud.message}
     <div class="message">{hud.message}</div>
   {/if}
-
   {#if hud.state === 'finished'}
     <div class="finish">
       <h2>Chequered flag — P{hud.position}</h2>
       <p>Best lap {fmt(hud.bestLap)}</p>
-      <p class="dim">Press <kbd>Enter</kbd> to race again</p>
+      <p class="dim"><kbd>Enter</kbd> race again · <kbd>Esc</kbd> menu</p>
     </div>
   {/if}
 {/if}
 
-{#if !started}
-  <button class="intro" onclick={() => {
-    started = true;
-    game?.startRace();
-  }}>
-    <h1>WATERFRONT 500</h1>
-    <p class="sub">Wellington street circuit · c. 1996</p>
-    <ul>
-      <li><kbd>W</kbd>/<kbd>↑</kbd> throttle · <kbd>S</kbd>/<kbd>↓</kbd> brake/reverse</li>
-      <li><kbd>A</kbd><kbd>D</kbd>/<kbd>←</kbd><kbd>→</kbd> steer · <kbd>Space</kbd> handbrake</li>
-      <li><kbd>C</kbd> camera · <kbd>R</kbd> reset car · <kbd>M</kbd> mute · gamepad works too</li>
-    </ul>
-    <p class="go">Click to start — wait for the lights</p>
-  </button>
+{#if inMenu}
+  <div class="menu">
+    <div class="head">
+      <h1>WATERFRONT 500</h1>
+      <p class="sub">Wellington street race · Jervois Quay · 1985–1996</p>
+    </div>
+
+    <section>
+      <h3>Year</h3>
+      <div class="years">
+        {#each YEARS as y}
+          <button class:sel={y === year} onclick={() => (year = y)}>{y}</button>
+        {/each}
+      </div>
+      <div class="info">
+        <b>{layout.name}</b> ({layout.era})<br />
+        <span class="dim">Winners {year}: {WINNERS[year]}</span>
+      </div>
+    </section>
+
+    <section class="cars">
+      <h3>Car</h3>
+      <div class="carrow">
+        <div class="cards">
+          {#each Object.entries(MODELS) as [id, m]}
+            <button class="card" class:sel={id === model} onclick={() => (model = id)}>
+              <b>{m.name}</b>
+              <span>{LIVERIES.find((l) => l.model === id).name}</span>
+              <small>{m.blurb}</small>
+            </button>
+          {/each}
+        </div>
+        <canvas class="preview" bind:this={previewCanvas}></canvas>
+      </div>
+    </section>
+
+    <button class="go" onclick={startRace}>RACE ▶</button>
+    <p class="keys">
+      <kbd>W</kbd>/<kbd>↑</kbd> throttle · <kbd>S</kbd>/<kbd>↓</kbd> brake · <kbd>A</kbd><kbd>D</kbd> steer ·
+      <kbd>Space</kbd> handbrake · <kbd>C</kbd> camera · <kbd>R</kbd> reset · <kbd>M</kbd> mute · <kbd>Esc</kbd> menu
+    </p>
+  </div>
 {/if}
 
 <style>
@@ -175,17 +291,56 @@
   .dim {
     opacity: 0.75;
   }
-  .corner {
+  .corner,
+  .track {
     margin-top: 6px;
     font-size: 13px;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     opacity: 0.85;
   }
+  .track {
+    margin-top: 2px;
+    font-size: 11px;
+    opacity: 0.6;
+  }
   .br {
     right: 24px;
     bottom: 20px;
     text-align: right;
+    width: 260px;
+  }
+  .tacho {
+    height: 10px;
+    background: rgba(0, 0, 0, 0.45);
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .tacho .bar {
+    height: 100%;
+    background: linear-gradient(90deg, #39d353, #ffd200);
+  }
+  .tacho .bar.red {
+    background: #ff2a2a;
+  }
+  .rpm {
+    font-size: 14px;
+    margin-top: 3px;
+    color: #ffd200;
+    font-variant-numeric: tabular-nums;
+  }
+  .boost {
+    height: 5px;
+    margin: 4px 0 0 auto;
+    width: 60%;
+    background: rgba(0, 0, 0, 0.45);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .boost span {
+    display: block;
+    height: 100%;
+    background: #5aa9e6;
   }
   .speed {
     font-size: 64px;
@@ -197,9 +352,9 @@
     font-size: 18px;
     margin-left: 6px;
   }
-  .gear {
-    font-size: 18px;
-    color: #ffd200;
+  .carname {
+    font-size: 13px;
+    opacity: 0.8;
   }
   .map {
     position: fixed;
@@ -207,18 +362,6 @@
     top: 16px;
     background: rgba(20, 40, 60, 0.45);
     border-radius: 8px;
-    pointer-events: none;
-  }
-  .message {
-    position: fixed;
-    top: 30%;
-    left: 50%;
-    transform: translateX(-50%);
-    color: #ffd200;
-    font-size: 54px;
-    font-weight: 900;
-    font-style: italic;
-    text-shadow: 0 3px 8px rgba(0, 0, 0, 0.8);
     pointer-events: none;
   }
   .lights {
@@ -243,6 +386,18 @@
     background: #ff2020;
     box-shadow: 0 0 18px #ff2020;
   }
+  .message {
+    position: fixed;
+    top: 30%;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #ffd200;
+    font-size: 54px;
+    font-weight: 900;
+    font-style: italic;
+    text-shadow: 0 3px 8px rgba(0, 0, 0, 0.8);
+    pointer-events: none;
+  }
   .finish {
     position: fixed;
     left: 50%;
@@ -258,48 +413,132 @@
     margin: 0 0 6px;
     font-style: italic;
   }
-  .intro {
+
+  /* ---------------- menu ---------------- */
+  .menu {
     position: fixed;
     inset: 0;
-    border: 0;
-    cursor: pointer;
-    background: radial-gradient(circle at 50% 40%, rgba(11, 42, 107, 0.75), rgba(0, 0, 0, 0.85));
+    overflow: auto;
+    background: radial-gradient(circle at 50% 30%, #12306e, #05070d 75%);
     color: #fff;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    font-family: inherit;
+    padding: 28px 20px;
+    gap: 18px;
   }
-  .intro h1 {
-    font-size: 72px;
+  .head {
+    text-align: center;
+  }
+  .menu h1 {
+    font-size: 64px;
     font-style: italic;
     margin: 0;
     color: #ffd200;
     letter-spacing: 0.04em;
   }
   .sub {
-    margin: 4px 0 20px;
-    font-size: 20px;
+    margin: 2px 0 0;
+    opacity: 0.8;
+  }
+  section {
+    width: min(980px, 100%);
+  }
+  h3 {
+    margin: 0 0 8px;
+    letter-spacing: 0.2em;
+    font-size: 13px;
+    color: #ffd200;
+  }
+  .years {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .years button,
+  .card {
+    background: rgba(255, 255, 255, 0.07);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .years button {
+    padding: 8px 14px;
+    font-size: 17px;
+    font-weight: 700;
+  }
+  .sel {
+    background: #ffd200 !important;
+    color: #111 !important;
+    border-color: #ffd200 !important;
+  }
+  .info {
+    margin-top: 8px;
+    font-size: 15px;
+  }
+  .carrow {
+    display: flex;
+    gap: 16px;
+    align-items: stretch;
+    flex-wrap: wrap;
+  }
+  .cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1 1 340px;
+  }
+  .card {
+    text-align: left;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .card b {
+    font-size: 18px;
+  }
+  .card span {
+    font-size: 14px;
     opacity: 0.85;
   }
-  .intro ul {
-    list-style: none;
-    padding: 0;
-    font-size: 17px;
-    line-height: 2;
+  .card small {
+    font-size: 12px;
+    opacity: 0.7;
+  }
+  .preview {
+    flex: 1 1 420px;
+    min-height: 260px;
+    height: 300px;
+    border-radius: 10px;
+    background: radial-gradient(circle at 50% 60%, #3b4558, #141922);
   }
   .go {
-    margin-top: 16px;
-    font-size: 20px;
-    color: #ffd200;
+    background: #c8102e;
+    color: #fff;
+    border: 0;
+    border-radius: 8px;
+    padding: 14px 60px;
+    font-size: 26px;
+    font-weight: 900;
+    font-style: italic;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .keys {
+    font-size: 14px;
+    opacity: 0.8;
+    text-align: center;
+    line-height: 2;
   }
   kbd {
     background: #222;
     border: 1px solid #666;
     border-radius: 4px;
     padding: 1px 6px;
-    font-size: 14px;
+    font-size: 13px;
     margin: 0 2px;
   }
 </style>

@@ -1,46 +1,501 @@
 // src/lib/game/car.js  [codebase: waterfront-racer]
-// Low-poly 90s touring car model + simple arcade physics for the player.
+// Group A touring cars: BMW M3 (E30), Nissan Skyline GT-R (R32), Ford Sierra RS500.
+// Bodies are extruded side profiles; liveries are painted on canvases that map
+// onto the body sides. Also: per-model handling + the player physics.
 import * as THREE from 'three';
-import { TRACK_WIDTH, nearestLocal, nearestGlobal, lateral, normals, samples, tangents, ds, SAMPLES } from './track.js';
+import { TRACK_WIDTH } from './track.js';
 
-export const CAR_LIVERIES = [
-  { name: 'Commodore #05', body: '#c8102e', stripe: '#ffffff', number: '05' },
-  { name: 'Falcon #17', body: '#f4f4f4', stripe: '#d71920', number: '17' },
-  { name: 'M3 #2', body: '#ffffff', stripe: '#1c69d4', number: '2' },
-  { name: 'Commodore #015', body: '#111111', stripe: '#ffd200', number: '015' },
-  { name: 'Falcon #35', body: '#0b2a6b', stripe: '#ffd200', number: '35' },
-  { name: 'Sierra #6', body: '#2e8b57', stripe: '#ffffff', number: '6' }
+// ---------------------------------------------------------------------------
+// Model definitions. Profile coords: x = metres along the car (front +),
+// y = metres up. lower = body below the beltline (with arch cutouts added
+// automatically), cabin = glasshouse polygon, glass = side window polygon.
+// ---------------------------------------------------------------------------
+export const MODELS = {
+  m3: {
+    name: 'BMW M3 (E30)',
+    blurb: '2.3 L S14 four · ~300 hp · light and nimble, screams to 8,500 rpm',
+    width: 1.78,
+    cabinWidth: 1.42,
+    wheelR: 0.31,
+    wheels: [1.3, -1.26],
+    rim: '#d8d8d8',
+    lower: [[-2.18, 0.22], [-2.21, 0.55], [-2.14, 0.9], [-1.5, 0.95], [0.82, 0.98], [2.05, 0.88], [2.18, 0.74], [2.21, 0.36], [2.12, 0.22]],
+    cabin: [[-1.52, 0.93], [-1.0, 1.33], [0.24, 1.35], [0.88, 0.96]],
+    glass: [[-1.36, 0.99], [-0.96, 1.28], [0.2, 1.29], [0.74, 1.0]],
+    windscreen: [[0.88, 0.97], [0.24, 1.35]],
+    rearScreen: [[-1.0, 1.33], [-1.52, 0.94]],
+    bonnet: [[2.05, 0.88], [0.9, 0.98]],
+    roof: [[0.2, 1.355], [-0.95, 1.335]],
+    boot: [[-1.5, 0.955], [-2.12, 0.905]],
+    wing: { x: -2.02, y: 1.12, w: 1.62, d: 0.32, color: '#111' },
+    tail: 'rect',
+    // handling
+    accel: 13.4,
+    vmax: 64,
+    maxLat: 17,
+    grip: 10,
+    lock: 0.66,
+    brake: 25,
+    turbo: 0,
+    oversteer: 0.25,
+    sound: 'm3'
+  },
+  skyline: {
+    name: 'Nissan Skyline GT-R (R32)',
+    blurb: '2.6 L RB26DETT twin-turbo six · ~600 hp · all-wheel-drive "Godzilla"',
+    width: 1.8,
+    cabinWidth: 1.44,
+    wheelR: 0.32,
+    wheels: [1.36, -1.25],
+    rim: '#f2f2f2',
+    lower: [[-2.27, 0.22], [-2.29, 0.6], [-2.21, 0.94], [-1.62, 0.98], [0.92, 0.98], [2.1, 0.86], [2.27, 0.7], [2.28, 0.38], [2.2, 0.22]],
+    cabin: [[-1.64, 0.96], [-1.02, 1.31], [0.2, 1.33], [0.98, 0.96]],
+    glass: [[-1.5, 1.0], [-0.98, 1.27], [0.16, 1.28], [0.84, 1.0]],
+    windscreen: [[0.98, 0.97], [0.2, 1.33]],
+    rearScreen: [[-1.02, 1.31], [-1.64, 0.97]],
+    bonnet: [[2.1, 0.86], [1.0, 0.98]],
+    roof: [[0.17, 1.335], [-0.98, 1.315]],
+    boot: [[-1.62, 0.985], [-2.2, 0.945]],
+    wing: { x: -2.1, y: 1.13, w: 1.6, d: 0.3, color: '#1c4fa0' },
+    tail: 'round',
+    accel: 16.6,
+    vmax: 72,
+    maxLat: 16.4,
+    grip: 11,
+    lock: 0.56,
+    brake: 24,
+    turbo: 0.35,
+    oversteer: 0,
+    sound: 'skyline'
+  },
+  sierra: {
+    name: 'Ford Sierra RS500 Cosworth',
+    blurb: '2.0 L YB turbo four · ~550 hp · big boost, big lag, loves to slide',
+    width: 1.8,
+    cabinWidth: 1.44,
+    wheelR: 0.32,
+    wheels: [1.32, -1.29],
+    rim: '#f4f4f4',
+    lower: [[-2.23, 0.22], [-2.26, 0.5], [-2.2, 0.88], [-1.9, 0.98], [1.0, 0.98], [2.12, 0.82], [2.26, 0.68], [2.28, 0.4], [2.2, 0.22]],
+    cabin: [[-2.18, 0.9], [-1.02, 1.35], [0.3, 1.37], [1.06, 0.96]],
+    glass: [[-1.82, 1.0], [-0.98, 1.3], [0.27, 1.31], [0.92, 1.0]],
+    windscreen: [[1.06, 0.97], [0.3, 1.37]],
+    rearScreen: [[-1.02, 1.35], [-2.15, 0.92]],
+    bonnet: [[2.12, 0.82], [1.06, 0.98]],
+    roof: [[0.27, 1.375], [-0.98, 1.355]],
+    boot: null,
+    wing: { x: -1.62, y: 1.32, w: 1.5, d: 0.34, color: '#f4f4f4', lower: true },
+    tail: 'wide',
+    accel: 16,
+    vmax: 71,
+    maxLat: 15,
+    grip: 7.5,
+    lock: 0.62,
+    brake: 23,
+    turbo: 0.7,
+    oversteer: 1,
+    sound: 'sierra'
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Liveries
+// ---------------------------------------------------------------------------
+export const LIVERIES = [
+  { id: 'm3-1', model: 'm3', name: 'Schnitzer M3 #1', number: '1', paint: 'sony', top: '#f6f6f6' },
+  { id: 'skyline-1', model: 'skyline', name: 'Nissan GT-R #1', number: '1', paint: 'nissan', top: '#d71920' },
+  { id: 'sierra-05', model: 'sierra', name: 'Mobil Sierra #05', number: '05', paint: 'mobil', top: '#f6f6f6' },
+  { id: 'm3-2', model: 'm3', name: 'Schnitzer M3 #2', number: '2', paint: 'sony', top: '#f6f6f6' },
+  { id: 'skyline-2', model: 'skyline', name: 'Nissan GT-R #2', number: '2', paint: 'nissan', top: '#d71920' },
+  { id: 'sierra-6', model: 'sierra', name: 'Texaco Sierra #6', number: '6', paint: 'texaco', top: '#1a1a1a' }
 ];
 
-function numberTex(num, bg = '#ffffff', fg = '#111111') {
+const S = 220; // canvas px per metre
+
+/** Draws one side of a livery. mirror=true for the car's left side (front on the left of the canvas). */
+function paintSide(model, livery, mirror) {
+  const pts = [...model.lower, ...model.cabin];
+  const xmin = Math.min(...pts.map((p) => p[0])) - 0.02;
+  const xmax = Math.max(...pts.map((p) => p[0])) + 0.02;
+  const ymin = 0.2;
+  const ymax = 1.42;
+  const W = Math.ceil((xmax - xmin) * S);
+  const H = Math.ceil((ymax - ymin) * S);
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
+  c.width = W;
+  c.height = H;
   const g = c.getContext('2d');
-  g.fillStyle = bg;
+  const px = (x) => (mirror ? (xmax - x) * S : (x - xmin) * S);
+  const py = (y) => (ymax - y) * S;
+  const poly = (p, fill) => {
+    g.fillStyle = fill;
+    g.beginPath();
+    p.forEach(([x, y], i) => (i ? g.lineTo(px(x), py(y)) : g.moveTo(px(x), py(y))));
+    g.closePath();
+    g.fill();
+  };
+  const rect = (x0, y0, x1, y1, fill) => poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], fill);
+  // text centred at profile (x,y), height in metres, never mirrored
+  const text = (str, x, y, h, fill, { font = 'Arial Black, Arial', weight = '900', italic = false, maxW = 99 } = {}) => {
+    g.save();
+    g.font = `${italic ? 'italic ' : ''}${weight} ${h * S}px ${font}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = fill;
+    const w = g.measureText(str).width;
+    const sc = Math.min(1, (maxW * S) / w);
+    g.translate(px(x), py(y));
+    g.scale(sc, 1);
+    g.fillText(str, 0, 0);
+    g.restore();
+  };
+  const numberBox = (x, y, h, bg = '#fff', fg = '#111', round = false) => {
+    g.fillStyle = bg;
+    g.beginPath();
+    if (round) g.arc(px(x), py(y), h * 0.62 * S, 0, Math.PI * 2);
+    else g.rect(px(x) - h * 0.55 * S, py(y) - h * 0.6 * S, h * 1.1 * S, h * 1.2 * S);
+    g.fill();
+    text(livery.number, x, y + 0.01, h * 0.95, fg, { maxW: h * 1.0 });
+  };
+
+  // body silhouette as clip
+  g.save();
   g.beginPath();
-  g.arc(32, 32, 30, 0, Math.PI * 2);
+  [model.lower, model.cabin].forEach((p) => {
+    p.forEach(([x, y], i) => (i ? g.lineTo(px(x), py(y)) : g.moveTo(px(x), py(y))));
+    g.closePath();
+  });
+  g.clip();
+
+  const fw = model.wheels[0];
+  const rw = model.wheels[1];
+  switch (livery.paint) {
+    case 'sony': {
+      rect(-3, 0, 3, 2, '#f6f6f6');
+      // BMW Motorsport tricolour sweeping up behind the front wheel
+      const cols = ['#5aa9e6', '#2c2a86', '#d6202a'];
+      cols.forEach((col, k) => {
+        const b0 = fw - 0.52 - k * 0.2;
+        poly([[b0, 0.2], [b0 - 0.2, 0.2], [b0 - 0.78, 1.45], [b0 - 0.58, 1.45]], col);
+      });
+      text('SONY', -0.28, 0.68, 0.3, '#14215e', { maxW: 1.3 });
+      text('WALKMAN', -0.28, 0.43, 0.12, '#d6202a', { italic: true, maxW: 1.0 });
+      numberBox(-1.0, 0.7, 0.38, '#ffffff', '#111');
+      text('Mobil', rw - 0.55, 0.62, 0.11, '#0b3c9e', { font: 'Arial', weight: '700' });
+      text('BMW Motorsport', fw + 0.15, 0.55, 0.07, '#333', { font: 'Arial', weight: '700' });
+      text('YOKOHAMA', rw + 0.05, 0.3, 0.07, '#d7000f', { font: 'Arial', weight: '700' });
+      break;
+    }
+    case 'nissan': {
+      rect(-3, 0, 3, 2, '#f6f6f6');
+      // red upper body
+      poly([[-3, 0.76], [3, 0.76], [3, 2], [-3, 2]], '#d71920');
+      // blue pinstripe at the colour split
+      rect(-3, 0.73, 3, 0.76, '#1c4fa0');
+      text('NISSAN', -0.1, 0.52, 0.2, '#222', { maxW: 1.5 });
+      numberBox(-0.85, 0.92, 0.26, '#ffffff', '#111', true);
+      text('SANSUI', rw - 0.45, 0.58, 0.1, '#222', { maxW: 0.7 });
+      text('Castrol', fw + 0.2, 0.55, 0.09, '#007a3d', { font: 'Arial', weight: '700', italic: true });
+      text('YOKOHAMA', -0.1, 0.32, 0.07, '#d7000f', { font: 'Arial', weight: '700' });
+      text('NISMO', fw - 0.62, 0.89, 0.08, '#ffffff');
+      break;
+    }
+    case 'mobil': {
+      rect(-3, 0, 3, 2, '#f6f6f6');
+      rect(-3, 0.2, 3, 0.4, '#1d3f94'); // blue sill band
+      rect(-3, 0.42, 3, 0.455, '#d71920'); // red pinstripe
+      // "Mobil" with the red o
+      {
+        const x0 = -0.32;
+        const h = 0.3;
+        g.save();
+        g.font = `900 ${h * S}px Arial Black, Arial`;
+        const wM = g.measureText('M').width / S;
+        const wO = g.measureText('o').width / S;
+        const wB = g.measureText('bil').width / S;
+        g.restore();
+        const total = wM + wO + wB;
+        let x = x0 - total / 2;
+        text('M', x + wM / 2, 0.7, h, '#0b3c9e');
+        x += wM;
+        text('o', x + wO / 2, 0.7, h, '#d71920');
+        x += wO;
+        text('bil', x + wB / 2, 0.7, h, '#0b3c9e');
+      }
+      // 05 panel on the front of the door
+      {
+        const x = 0.62;
+        rect(x - 0.24, 0.5, x + 0.24, 0.92, '#111');
+        rect(x - 0.22, 0.52, x + 0.22, 0.9, '#fff');
+        text(livery.number, x, 0.71, 0.3, '#111', { maxW: 0.4 });
+      }
+      text('BRIDGESTONE', fw + 0.1, 0.84, 0.07, '#111', { font: 'Arial', weight: '700' });
+      text('NGK', fw + 0.15, 0.62, 0.1, '#d71920');
+      text('SIGCHROME', rw + 0.05, 0.84, 0.08, '#d71920', { font: 'Arial', weight: '800', italic: true });
+      text('GERNI', rw - 0.25, 0.6, 0.11, '#111');
+      text('HDT', -1.0, 0.3, 0.09, '#ffffff');
+      break;
+    }
+    case 'texaco': {
+      rect(-3, 0, 3, 2, '#f2f2f2');
+      rect(-3, 0.2, 3, 0.5, '#111');
+      rect(-3, 0.5, 3, 0.58, '#d71920');
+      poly([[-3, 0.9], [3, 0.9], [3, 2], [-3, 2]], '#1a1a1a');
+      text('TEXACO', -0.3, 0.72, 0.2, '#d71920', { maxW: 1.4 });
+      numberBox(0.62, 0.72, 0.28, '#ffffff', '#111');
+      text('EGGENBERGER', -0.3, 0.36, 0.08, '#ffffff', { font: 'Arial', weight: '700' });
+      text('Ford', rw - 0.3, 0.72, 0.12, '#1d3f94', { font: 'Georgia', weight: '700', italic: true });
+      break;
+    }
+  }
+
+  // shut lines
+  g.strokeStyle = 'rgba(0,0,0,0.35)';
+  g.lineWidth = 2;
+  for (const x of [fw - 0.5, -0.75]) {
+    g.beginPath();
+    g.moveTo(px(x), py(0.25));
+    g.lineTo(px(x), py(1.0));
+    g.stroke();
+  }
+  // side glass
+  poly(model.glass, '#1b232b');
+  g.fillStyle = 'rgba(160,190,210,0.25)';
+  g.beginPath();
+  model.glass.forEach(([x, y], i) => (i ? g.lineTo(px(x), py(y) + 6) : g.moveTo(px(x), py(y) + 6)));
   g.fill();
-  g.fillStyle = fg;
-  g.font = 'bold 30px Arial Black, Arial';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText(num, 32, 34);
+  // B-pillar
+  rect(-0.95, 0.98, -0.86, 1.3, livery.top === '#d71920' ? '#d71920' : '#222');
+  g.restore();
+
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  // map profile coords → [0,1]
+  const sx = xmax - xmin;
+  const sy = ymax - ymin;
+  if (mirror) {
+    t.repeat.set(-1 / sx, 1 / sy);
+    t.offset.set(xmax / sx, -ymin / sy);
+  } else {
+    t.repeat.set(1 / sx, 1 / sy);
+    t.offset.set(-xmin / sx, -ymin / sy);
+  }
   return t;
 }
 
-/** Build a car mesh. Local forward is +z, origin at ground under the car's centre. */
-export function makeCarMesh(livery) {
+/** Small canvas texture for bonnet / roof / windscreen decals. Top of canvas = toward the rear. */
+function decalTex(w, h, draw) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+const centreText = (g, str, x, y, size, color, font = 'Arial Black, Arial', weight = '900') => {
+  g.font = `${weight} ${size}px ${font}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = color;
+  g.fillText(str, x, y);
+};
+
+function topDecals(livery) {
+  const n = livery.number;
+  switch (livery.paint) {
+    case 'sony':
+      return {
+        bonnet: decalTex(256, 256, (g, w, h) => {
+          g.fillStyle = '#f6f6f6';
+          g.fillRect(0, 0, w, h);
+          ['#5aa9e6', '#2c2a86', '#d6202a'].forEach((c, k) => {
+            g.fillStyle = c;
+            g.fillRect(0, 20 + k * 22, w, 22);
+          });
+          centreText(g, 'SONY', w / 2, 170, 70, '#14215e');
+        }),
+        roof: roofNumber(n, '#f6f6f6'),
+        sun: 'Sony Car Audio',
+        sunBg: '#f6f6f6',
+        sunFg: '#14215e'
+      };
+    case 'nissan':
+      return {
+        bonnet: decalTex(256, 256, (g, w, h) => {
+          g.fillStyle = '#d71920';
+          g.fillRect(0, 0, w, h);
+          centreText(g, 'NISSAN', w / 2, 70, 52, '#ffffff');
+          g.fillStyle = '#fff';
+          g.fillRect(w / 2 - 34, 120, 68, 80);
+          centreText(g, n, w / 2, 162, 64, '#111');
+        }),
+        roof: roofNumber(n, '#d71920'),
+        sun: 'NISSAN',
+        sunBg: '#ffffff',
+        sunFg: '#d71920'
+      };
+    case 'mobil':
+      return {
+        bonnet: decalTex(256, 256, (g, w, h) => {
+          g.fillStyle = '#f6f6f6';
+          g.fillRect(0, 0, w, h);
+          g.fillStyle = '#1d3f94';
+          g.fillRect(0, 200, w, 56);
+          centreText(g, 'Mobil', w / 2, 110, 64, '#0b3c9e');
+        }),
+        roof: roofNumber(n, '#f6f6f6'),
+        sun: 'Mobil 1',
+        sunBg: '#f6f6f6',
+        sunFg: '#0b3c9e'
+      };
+    default:
+      return {
+        bonnet: decalTex(256, 256, (g, w, h) => {
+          g.fillStyle = '#1a1a1a';
+          g.fillRect(0, 0, w, h);
+          g.fillStyle = '#d71920';
+          g.beginPath();
+          g.arc(w / 2, 120, 60, 0, Math.PI * 2);
+          g.fill();
+          centreText(g, 'TEXACO', w / 2, 120, 34, '#fff');
+        }),
+        roof: roofNumber(n, '#1a1a1a'),
+        sun: 'TEXACO',
+        sunBg: '#d71920',
+        sunFg: '#ffffff'
+      };
+  }
+}
+function roofNumber(n, bg) {
+  return decalTex(256, 256, (g, w, h) => {
+    g.fillStyle = bg;
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = '#fff';
+    g.beginPath();
+    g.arc(w / 2, h / 2, 90, 0, Math.PI * 2);
+    g.fill();
+    g.save();
+    g.translate(w / 2, h / 2);
+    g.rotate(Math.PI); // readable from the side/front in TV shots
+    centreText(g, n, 0, 6, 110, '#111');
+    g.restore();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Mesh building
+// ---------------------------------------------------------------------------
+function shapeFrom(points, arches) {
+  const s = new THREE.Shape();
+  // start bottom-front, run backwards along the sill cutting the wheel arches
+  const pts = points;
+  const front = pts[pts.length - 1];
+  s.moveTo(front[0], front[1]);
+  if (arches) {
+    for (const { x, r } of arches) {
+      s.lineTo(x + r, 0.22);
+      s.absarc(x, 0.22, r, 0, Math.PI, false);
+    }
+  }
+  for (const [x, y] of pts) s.lineTo(x, y);
+  return s;
+}
+
+/** Plane lying on a profile segment (front point, rear point), centred across the car. */
+function segmentPlane(front, rear, width, material, lift = 0.006) {
+  const [xf, yf] = front;
+  const [xr, yr] = rear;
+  const len = Math.hypot(xf - xr, yf - yr);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(width, len), material);
+  const a = Math.atan2(yr - yf, xf - xr);
+  m.rotation.x = -Math.PI / 2 + a;
+  m.position.set(0, (yf + yr) / 2 + Math.cos(a) * lift, (xf + xr) / 2 + Math.sin(a) * lift);
+  return m;
+}
+
+/** Build a car mesh. Local forward is +z, origin on the ground under the car's centre. */
+export function makeCarMesh(liveryOrId) {
+  const livery = typeof liveryOrId === 'string' ? LIVERIES.find((l) => l.id === liveryOrId) : liveryOrId;
+  const model = MODELS[livery.model];
   const car = new THREE.Group();
-  const body = new THREE.MeshStandardMaterial({ color: livery.body, roughness: 0.35, metalness: 0.3 });
-  const stripe = new THREE.MeshStandardMaterial({ color: livery.stripe, roughness: 0.4, metalness: 0.2 });
-  const dark = new THREE.MeshStandardMaterial({ color: '#15181c', roughness: 0.3, metalness: 0.5 });
-  const glass = new THREE.MeshStandardMaterial({ color: '#1e2a33', roughness: 0.1, metalness: 0.8 });
-  const tyre = new THREE.MeshStandardMaterial({ color: '#121212', roughness: 0.9 });
-  const rim = new THREE.MeshStandardMaterial({ color: '#c9c9c9', roughness: 0.3, metalness: 0.8 });
-  const light = new THREE.MeshStandardMaterial({ color: '#fff7d6', emissive: '#555040' });
-  const tail = new THREE.MeshStandardMaterial({ color: '#7a0000', emissive: '#300000' });
+  const W = model.width;
+  const Wc = model.cabinWidth;
+  const top = new THREE.MeshStandardMaterial({ color: livery.top, roughness: 0.32, metalness: 0.25 });
+  const black = new THREE.MeshStandardMaterial({ color: '#141414', roughness: 0.5, metalness: 0.2 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: '#1b232b', roughness: 0.08, metalness: 0.85 });
+
+  const arches = model.wheels.map((x) => ({ x, r: model.wheelR + 0.12 }));
+  // lower body
+  const lowerShape = shapeFrom(model.lower, arches);
+  const lowerG = new THREE.ExtrudeGeometry(lowerShape, { depth: W, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 2 });
+  // cabin / glasshouse
+  const cabShape = new THREE.Shape(model.cabin.map(([x, y]) => new THREE.Vector2(x, y)));
+  const cabG = new THREE.ExtrudeGeometry(cabShape, { depth: Wc, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.05, bevelSegments: 2 });
+
+  // profile x → local z, extrude depth → local x
+  const orient = (geo, depth) => {
+    geo.translate(0, 0, -depth / 2);
+    geo.rotateY(-Math.PI / 2); // shape +x → world +z ; extrude z → world x
+    return geo;
+  };
+  orient(lowerG, W);
+  orient(cabG, Wc);
+  const body = new THREE.Mesh(lowerG, [top, top]);
+  const cab = new THREE.Mesh(cabG, [top, top]);
+  body.castShadow = cab.castShadow = true;
+  car.add(body, cab);
+
+  // side liveries (one texture per side)
+  const texR = paintSide(model, livery, false);
+  const texL = paintSide(model, livery, true);
+  const sideMatR = new THREE.MeshStandardMaterial({ map: texR, roughness: 0.32, metalness: 0.2 });
+  const sideMatL = new THREE.MeshStandardMaterial({ map: texL, roughness: 0.32, metalness: 0.2 });
+  const decalSide = (shape, halfW, mat, right) => {
+    const g = new THREE.ShapeGeometry(shape);
+    // shape (x,y) → local (±halfW, y, x)
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i);
+      const y = p.getY(i);
+      p.setXYZ(i, right ? -halfW : halfW, y, x);
+    }
+    if (!right) {
+      const idx = g.index.array;
+      for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]];
+    }
+    // UVs stay as raw profile coordinates; the texture's repeat/offset maps them
+    const uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getZ(i), p.getY(i));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, mat);
+    car.add(m);
+    return m;
+  };
+  // car's right side is −x when facing +z
+  // just outside the extrude bevels (lower 0.03, cabin 0.05)
+  decalSide(lowerShape, W / 2 + 0.036, sideMatR, true);
+  decalSide(lowerShape, W / 2 + 0.036, sideMatL, false);
+  decalSide(cabShape, Wc / 2 + 0.056, sideMatR, true);
+  decalSide(cabShape, Wc / 2 + 0.056, sideMatL, false);
+
+  // bonnet / roof / glass decals
+  const d = topDecals(livery);
+  car.add(segmentPlane(model.bonnet[0], model.bonnet[1], W - 0.1, new THREE.MeshStandardMaterial({ map: d.bonnet, roughness: 0.3, metalness: 0.2 }), 0.035));
+  car.add(segmentPlane(model.roof[0], model.roof[1], Wc - 0.05, new THREE.MeshStandardMaterial({ map: d.roof, roughness: 0.3 }), 0.05));
+  const ws = decalTex(256, 128, (g, w, h) => {
+    g.fillStyle = '#1b232b';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = 'rgba(150,180,200,0.25)';
+    g.fillRect(0, h * 0.55, w, h * 0.45);
+    g.fillStyle = d.sunBg;
+    g.fillRect(0, 0, w, 30);
+    centreText(g, d.sun, w / 2, 16, 22, d.sunFg, 'Arial', '800');
+  });
+  car.add(segmentPlane(model.windscreen[0], model.windscreen[1], Wc - 0.02, new THREE.MeshStandardMaterial({ map: ws, roughness: 0.08, metalness: 0.7 }), 0.05));
+  car.add(segmentPlane(model.rearScreen[0], model.rearScreen[1], Wc - 0.06, glassMat, 0.05));
 
   const add = (geo, mat, x, y, z) => {
     const m = new THREE.Mesh(geo, mat);
@@ -49,104 +504,113 @@ export function makeCarMesh(livery) {
     car.add(m);
     return m;
   };
-  // lower body
-  add(new THREE.BoxGeometry(1.86, 0.62, 4.7), body, 0, 0.58, 0);
-  // bonnet slope + boot
-  const bonnet = add(new THREE.BoxGeometry(1.8, 0.2, 1.5), body, 0, 0.92, 1.45);
-  bonnet.rotation.x = 0.06;
-  add(new THREE.BoxGeometry(1.8, 0.22, 1.0), body, 0, 0.95, -1.75);
-  // cabin
-  add(new THREE.BoxGeometry(1.58, 0.55, 2.1), body, 0, 1.15, -0.25);
-  const ws = add(new THREE.BoxGeometry(1.5, 0.5, 0.06), glass, 0, 1.13, 0.86);
-  ws.rotation.x = -0.75;
-  const rw = add(new THREE.BoxGeometry(1.5, 0.48, 0.06), glass, 0, 1.13, -1.36);
-  rw.rotation.x = 0.8;
-  add(new THREE.BoxGeometry(1.6, 0.36, 1.5), glass, 0, 1.12, -0.25).scale.set(1.001, 1, 1);
-  add(new THREE.BoxGeometry(1.62, 0.12, 2.0), body, 0, 1.38, -0.25); // roof
-  // stripes
-  add(new THREE.BoxGeometry(0.42, 0.02, 4.72), stripe, 0, 1.06, 0).scale.set(1, 1, 0.995);
-  add(new THREE.BoxGeometry(1.88, 0.16, 4.72), stripe, 0, 0.62, 0);
-  // front splitter + rear wing
-  add(new THREE.BoxGeometry(1.9, 0.08, 0.4), dark, 0, 0.3, 2.35);
-  add(new THREE.BoxGeometry(1.75, 0.06, 0.38), dark, 0, 1.36, -2.1);
-  add(new THREE.BoxGeometry(0.06, 0.3, 0.3), dark, -0.75, 1.2, -2.1);
-  add(new THREE.BoxGeometry(0.06, 0.3, 0.3), dark, 0.75, 1.2, -2.1);
-  // lights
-  add(new THREE.BoxGeometry(0.5, 0.15, 0.04), light, -0.6, 0.8, 2.36);
-  add(new THREE.BoxGeometry(0.5, 0.15, 0.04), light, 0.6, 0.8, 2.36);
-  add(new THREE.BoxGeometry(0.55, 0.14, 0.04), tail, -0.6, 0.82, -2.36);
-  add(new THREE.BoxGeometry(0.55, 0.14, 0.04), tail, 0.6, 0.82, -2.36);
-  // door numbers
-  const numMat = new THREE.MeshBasicMaterial({ map: numberTex(livery.number), transparent: true });
-  const nL = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7), numMat);
-  nL.position.set(0.94, 0.72, -0.15);
-  nL.rotation.y = Math.PI / 2;
-  car.add(nL);
-  const nR = nL.clone();
-  nR.position.x = -0.94;
-  nR.rotation.y = -Math.PI / 2;
-  car.add(nR);
-  const nT = nL.clone();
-  nT.position.set(0, 1.445, -0.25);
-  nT.rotation.set(-Math.PI / 2, 0, Math.PI);
-  car.add(nT);
+  const front = model.lower[model.lower.length - 3][0];
+  const rear = model.lower[0][0];
+  // splitter, skirts, mirrors
+  add(new THREE.BoxGeometry(W + 0.02, 0.06, 0.3), black, 0, 0.24, front + 0.02);
+  for (const s of [-1, 1]) {
+    const skirtLen = model.wheels[0] - model.wheels[1] - 2 * (model.wheelR + 0.16);
+    add(new THREE.BoxGeometry(0.06, 0.07, skirtLen), black, s * (W / 2 - 0.01), 0.24, (model.wheels[0] + model.wheels[1]) / 2);
+    add(new THREE.BoxGeometry(0.16, 0.1, 0.12), top, s * (Wc / 2 + 0.12), 1.04, model.windscreen[0][0] - 0.12);
+  }
+
+  // headlights / grille
+  const lamp = new THREE.MeshStandardMaterial({ color: '#fff8dc', emissive: '#6b6550', roughness: 0.1 });
+  const nose = model.lower[model.lower.length - 2][0] + 0.03;
+  if (model.sound === 'm3') {
+    for (const s of [-1, 1]) {
+      for (const k of [0.38, 0.62]) add(new THREE.CylinderGeometry(0.075, 0.075, 0.04, 16), lamp, s * k, 0.68, nose).rotation.x = Math.PI / 2;
+      add(new THREE.BoxGeometry(0.12, 0.17, 0.04), black, s * 0.08, 0.68, nose + 0.01); // kidney
+    }
+  } else if (model.sound === 'skyline') {
+    for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.42, 0.11, 0.04), lamp, s * 0.6, 0.71, nose - 0.04);
+    add(new THREE.BoxGeometry(0.6, 0.08, 0.04), black, 0, 0.7, nose - 0.03);
+    add(new THREE.BoxGeometry(1.1, 0.14, 0.04), black, 0, 0.45, nose + 0.01);
+  } else {
+    for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.5, 0.13, 0.04), lamp, s * 0.55, 0.68, nose - 0.02);
+    add(new THREE.BoxGeometry(0.55, 0.12, 0.04), black, 0, 0.68, nose - 0.02);
+    add(new THREE.BoxGeometry(1.2, 0.18, 0.04), black, 0, 0.42, nose + 0.01); // big RS500 intake
+  }
+  // tail lights
+  const tailMat = new THREE.MeshStandardMaterial({ color: '#8a0000', emissive: '#3a0000', roughness: 0.2 });
+  const tz = rear - 0.03;
+  if (model.tail === 'round') {
+    for (const s of [-1, 1])
+      for (const k of [0.45, 0.72]) add(new THREE.CylinderGeometry(0.09, 0.09, 0.05, 18), tailMat, s * k, 0.78, tz).rotation.x = Math.PI / 2;
+  } else if (model.tail === 'wide') {
+    for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.5, 0.2, 0.04), tailMat, s * 0.6, 0.72, tz);
+  } else {
+    for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.46, 0.15, 0.04), tailMat, s * 0.55, 0.8, tz);
+  }
+  // rear valance + number plate
+  add(new THREE.BoxGeometry(W - 0.1, 0.2, 0.06), black, 0, 0.32, rear - 0.02);
+  add(new THREE.BoxGeometry(0.52, 0.12, 0.02), new THREE.MeshStandardMaterial({ color: '#f2f2f2' }), 0, 0.52, rear - 0.04);
+  // rear wing(s)
+  const wing = model.wing;
+  const wingMat = new THREE.MeshStandardMaterial({ color: wing.color, roughness: 0.4 });
+  add(new THREE.BoxGeometry(wing.w, 0.05, wing.d), wingMat, 0, wing.y, wing.x);
+  for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.04, 0.16, wing.d), wingMat, s * wing.w / 2, wing.y - 0.07, wing.x);
+  if (wing.lower) add(new THREE.BoxGeometry(1.6, 0.05, 0.3), wingMat, 0, 0.93, rear + 0.08); // RS500 lower lip
+  else for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.04, 0.16, 0.06), black, s * 0.55, wing.y - 0.1, wing.x);
 
   // wheels
-  const wheelG = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 16);
+  const r = model.wheelR;
+  const tyre = new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.9 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: model.rim, roughness: 0.3, metalness: 0.6 });
+  const wheelG = new THREE.CylinderGeometry(r, r, 0.27, 20);
   wheelG.rotateZ(Math.PI / 2);
-  const rimG = new THREE.CylinderGeometry(0.2, 0.2, 0.27, 10);
+  const rimG = new THREE.CylinderGeometry(r * 0.68, r * 0.68, 0.28, 12);
   rimG.rotateZ(Math.PI / 2);
+  const spokeG = new THREE.BoxGeometry(0.285, r * 1.3, 0.04);
   const wheels = [];
-  for (const [x, z, front] of [
-    [-0.82, 1.42, true],
-    [0.82, 1.42, true],
-    [-0.82, -1.38, false],
-    [0.82, -1.38, false]
-  ]) {
-    const pivot = new THREE.Group();
-    pivot.position.set(x, 0.34, z);
-    const w = new THREE.Mesh(wheelG, tyre);
-    w.castShadow = true;
-    const r = new THREE.Mesh(rimG, rim);
-    w.add(r);
-    pivot.add(w);
-    car.add(pivot);
-    wheels.push({ pivot, wheel: w, front });
-  }
+  model.wheels.forEach((z, k) => {
+    for (const s of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(s * (W / 2 - 0.12), r, z);
+      const w = new THREE.Mesh(wheelG, tyre);
+      w.castShadow = true;
+      w.add(new THREE.Mesh(rimG, rimMat));
+      for (let a = 0; a < 3; a++) {
+        const sp = new THREE.Mesh(spokeG, black);
+        sp.rotation.x = (a * Math.PI) / 3;
+        w.add(sp);
+      }
+      pivot.add(w);
+      car.add(pivot);
+      wheels.push({ pivot, wheel: w, front: k === 0 });
+    }
+  });
   car.userData.wheels = wheels;
+  car.userData.model = livery.model;
   return car;
 }
 
-/** Spin/steer the wheel meshes. */
 export function animateWheels(mesh, speed, steer, dt) {
   for (const w of mesh.userData.wheels) {
-    w.wheel.rotation.x += (speed / 0.34) * dt;
+    w.wheel.rotation.x += (speed / 0.32) * dt;
     if (w.front) w.pivot.rotation.y = -steer;
   }
 }
 
 // ---------------------------------------------------------------------------
-// Arcade physics. Heading h: forward = (sin h, cos h) in x/z.
+// Player physics. Heading h: forward = (sin h, cos h) in x/z.
 // ---------------------------------------------------------------------------
-const WHEELBASE = 2.75;
-const MAX_SPEED = 66; // m/s ≈ 238 km/h
-const ENGINE = 15; // m/s² at low speed
-const BRAKE = 24;
-const MAX_LAT = 15.5; // m/s² cornering limit (~1.6 g on slicks)
 const HALF_W = 0.95;
 
 export class PlayerCar {
-  constructor() {
-    this.x = 0;
-    this.z = 0;
-    this.h = 0;
-    this.vx = 0;
-    this.vz = 0;
+  constructor(track, modelId) {
+    this.T = track;
+    this.spec = MODELS[modelId];
+    this.x = this.z = this.h = 0;
+    this.vx = this.vz = 0;
     this.steer = 0;
     this.idx = 0;
-    this.dist = 0; // continuous distance along track (for laps)
+    this.dist = 0;
     this.speed = 0;
-    this.lastHit = 0; // impact strength, for camera shake / sound
+    this.boost = 0;
+    this.slip = 0;
+    this.lastHit = 0;
+    this.throttle = 0;
   }
 
   place(x, z, h) {
@@ -155,13 +619,12 @@ export class PlayerCar {
     this.h = h;
     this.vx = this.vz = 0;
     this.steer = 0;
-    this.idx = nearestGlobal(x, z);
+    this.idx = this.T.nearestGlobal(x, z);
   }
 
-  /** Put the car back on the racing line at its current track position. */
   resetToTrack() {
-    const p = samples[this.idx];
-    const t = tangents[this.idx];
+    const p = this.T.samples[this.idx];
+    const t = this.T.tangents[this.idx];
     this.x = p.x;
     this.z = p.z;
     this.h = Math.atan2(t.x, t.z);
@@ -169,62 +632,67 @@ export class PlayerCar {
   }
 
   update(dt, input) {
+    const sp = this.spec;
     const fx = Math.sin(this.h);
     const fz = Math.cos(this.h);
-    const rx = -fz; // right vector
-    const rz = fx;
     let vf = this.vx * fx + this.vz * fz;
-    let vl = this.vx * rx + this.vz * rz;
+    let vl = this.vx * -fz + this.vz * fx;
+    this.throttle = input.throttle;
 
-    // steering — less lock at speed
-    const lock = 0.6 / (1 + Math.abs(vf) / 22);
-    const target = input.steer * lock;
-    this.steer += (target - this.steer) * Math.min(1, dt * 10);
+    const lock = sp.lock / (1 + Math.abs(vf) / 22);
+    this.steer += (input.steer * lock - this.steer) * Math.min(1, dt * 10);
 
-    // engine / brakes
-    if (input.throttle > 0) vf += ENGINE * input.throttle * (1 - Math.max(0, vf) / MAX_SPEED) * dt;
+    // turbo boost builds with lag
+    if (sp.turbo > 0) {
+      const target = input.throttle > 0 ? 1 : 0;
+      const rate = target > this.boost ? 1 / sp.turbo : 6;
+      this.boost += (target - this.boost) * Math.min(1, dt * rate);
+    } else this.boost = input.throttle;
+    const power = sp.turbo > 0 ? 0.4 + 0.6 * this.boost : 1;
+
+    if (input.throttle > 0) vf += sp.accel * power * input.throttle * (1 - Math.max(0, vf) / sp.vmax) * dt;
     if (input.brake > 0) {
-      if (vf > 0.5) vf -= BRAKE * input.brake * dt;
-      else vf = Math.max(-12, vf - 7 * input.brake * dt); // reverse
+      if (vf > 0.5) vf -= sp.brake * input.brake * dt;
+      else vf = Math.max(-12, vf - 7 * input.brake * dt);
     }
-    // drag + rolling resistance
     vf -= vf * Math.abs(vf) * 0.00045 * dt * 60;
     if (input.throttle === 0 && input.brake === 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 1.6 * dt);
 
-    // yaw with understeer limit
-    let yaw = (vf / WHEELBASE) * Math.tan(this.steer);
-    const latLimit = (input.handbrake ? MAX_LAT * 1.4 : MAX_LAT) / Math.max(1, Math.abs(vf));
+    let yaw = (vf / 2.6) * Math.tan(this.steer);
+    // RWD power oversteer: throttle mid-corner adds a bit of rotation
+    const powerSlide = sp.oversteer * input.throttle * this.boost * Math.min(1, Math.abs(vf) / 30) * Math.abs(this.steer) * 2.2;
+    yaw *= 1 + powerSlide;
+    const latLimit = ((input.handbrake ? sp.maxLat * 1.4 : sp.maxLat) * (1 + powerSlide * 0.6)) / Math.max(1, Math.abs(vf));
     yaw = Math.max(-latLimit, Math.min(latLimit, yaw));
-    this.h -= yaw * dt; // + steer = turn right = heading decreases
+    this.h -= yaw * dt;
 
-    // lateral grip (handbrake lets the rear step out)
-    const grip = input.handbrake ? 1.8 : 9;
+    const grip = input.handbrake ? 1.8 : sp.grip * (1 - Math.min(0.6, powerSlide * 0.5));
     vl *= Math.exp(-grip * dt);
     if (input.handbrake) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 6 * dt);
 
     const nfx = Math.sin(this.h);
     const nfz = Math.cos(this.h);
-    this.vx = nfx * vf + -nfz * vl;
+    this.vx = nfx * vf - nfz * vl;
     this.vz = nfz * vf + nfx * vl;
+    this.slip = Math.abs(vl) + (input.brake > 0 && vf > 20 ? 1.5 : 0);
 
     this.x += this.vx * dt;
     this.z += this.vz * dt;
 
-    // track progress
+    const T = this.T;
     const prev = this.idx;
-    this.idx = nearestLocal(this.x, this.z, this.idx, 40);
+    this.idx = T.nearestLocal(this.x, this.z, this.idx, 40);
     let di = this.idx - prev;
-    if (di > SAMPLES / 2) di -= SAMPLES;
-    if (di < -SAMPLES / 2) di += SAMPLES;
-    this.dist += di * ds;
+    if (di > T.samples.length / 2) di -= T.samples.length;
+    if (di < -T.samples.length / 2) di += T.samples.length;
+    this.dist += di * T.ds;
 
-    // concrete walls
     this.lastHit = 0;
-    const lat = lateral(this.x, this.z, this.idx);
+    const lat = T.lateral(this.x, this.z, this.idx);
     const lim = TRACK_WIDTH / 2 + 0.4 - HALF_W;
     if (Math.abs(lat) > lim) {
       const s = Math.sign(lat);
-      const n = normals[this.idx];
+      const n = T.normals[this.idx];
       const push = (Math.abs(lat) - lim) * s;
       this.x -= n.x * push;
       this.z -= n.z * push;
@@ -237,10 +705,10 @@ export class PlayerCar {
         this.vx *= scrub;
         this.vz *= scrub;
       }
-      // scraping along the wall
       this.vx *= 1 - 0.6 * dt;
       this.vz *= 1 - 0.6 * dt;
-    }
+      this.scraping = true;
+    } else this.scraping = false;
 
     this.speed = this.vx * Math.sin(this.h) + this.vz * Math.cos(this.h);
   }
