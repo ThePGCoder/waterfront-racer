@@ -45,7 +45,7 @@ function waterNormals(size = 256) {
 }
 
 export function makeWater(scene, sunDir) {
-  const water = new Water(new THREE.PlaneGeometry(14000, 14000), {
+  const water = new Water(new THREE.PlaneGeometry(60000, 60000), {
     textureWidth: 512,
     textureHeight: 512,
     waterNormals: waterNormals(),
@@ -265,7 +265,7 @@ export function plantTrees(scene, spots, makers, rand) {
 
 /** Gradient sky dome (also gives the water something blue to reflect). */
 export function makeSky(scene) {
-  const geo = new THREE.SphereGeometry(8000, 32, 16);
+  const geo = new THREE.SphereGeometry(40000, 32, 16);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,

@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TRACK_WIDTH as W, SAMPLES, J, LANE, onLand, pointInPoly } from './track.js';
 import { AERIAL, AERIAL_BOUNDS, WATER, BUILDINGS, AERIAL88, COVER88 } from './geodata.js';
-import { TERRAIN_EXTENT } from './terrain.js';
+import { TERRAIN_EXTENT, TERRAIN_FAR } from './terrain.js';
 import { buildTracedCity } from './citybuild.js';
 import { buildCrowd } from './crowd.js';
 import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, pohutukawaGeometry, cabbageTreeGeometry, makeSky } from './nature.js';
@@ -331,6 +331,55 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
       }
       outer.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
       outer.geometry.computeVertexNormals();
+    }
+
+    // the far ring: the hills round the harbour out to the Hutt, Eastbourne and the Orongorongos,
+    // seen through haze. Coarse, and tucked under the near terrain where the two overlap.
+    if (terrain?.hasHills) {
+      const E = TERRAIN_EXTENT;
+      const F = TERRAIN_FAR;
+      const step = 160;
+      const nx = Math.ceil((F.maxX - F.minX) / step) + 1;
+      const nz = Math.ceil((F.maxZ - F.minZ) / step) + 1;
+      const pos = new Float32Array(nx * nz * 3);
+      const col = new Float32Array(nx * nz * 3);
+      const urban = new THREE.Color('#a39d92');
+      const bush = new THREE.Color('#4a6338');
+      const scrub = new THREE.Color('#77804f');
+      const tops = new THREE.Color('#8d8a62');
+      const c = new THREE.Color();
+      for (let j = 0; j < nz; j++)
+        for (let i = 0; i < nx; i++) {
+          const x = Math.min(F.maxX, F.minX + i * step);
+          const z = Math.min(F.maxZ, F.minZ + j * step);
+          const k = j * nx + i;
+          const inside = x > E.minX + step && x < E.maxX - step && z > E.minZ + step && z < E.maxZ - step;
+          const e = terrain.farElevation(x, z);
+          let y;
+          if (inside) y = -30;
+          else if (e == null || e < 0.8) y = Math.min(-6, (e ?? -10) - 2.5);
+          else y = e - 2.5 - 1.5;
+          pos.set([x, y, z], k * 3);
+          if (e == null || e < 0.8) c.copy(urban);
+          else if (e < 40) c.copy(urban).lerp(scrub, e / 40);
+          else if (e < 300) c.copy(scrub).lerp(bush, Math.min(1, (e - 40) / 120));
+          else c.copy(bush).lerp(tops, Math.min(1, (e - 300) / 400));
+          col.set([c.r, c.g, c.b], k * 3);
+        }
+      const idx = [];
+      for (let j = 0; j < nz - 1; j++)
+        for (let i = 0; i < nx - 1; i++) {
+          const a = j * nx + i;
+          idx.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1);
+        }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+      m.name = 'far hills';
+      scene.add(m);
     }
 
     // rock armour where the photo shows a rocky seawall (Frank Kitts, the Te Papa reclamation)

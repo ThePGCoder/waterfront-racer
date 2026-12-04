@@ -129,7 +129,7 @@
   let mapboxToken = $state(typeof localStorage !== 'undefined' ? (localStorage.getItem('mapboxToken') ?? '') : '');
   let terrainStatus = $state('');
   const terrainText = (st) =>
-    `Terrain: ${st.lidar ? 'LINZ LiDAR (CBD)' : 'no LiDAR'} · Mapbox hills: ${st.mapbox === 'ok' ? `on (${st.tiles} tiles)` : st.mapbox}`;
+    `Terrain: ${st.lidar ? 'LINZ LiDAR (CBD)' : 'no LiDAR'} · Hills: ${st.hills === 'ok' ? `${st.source} (${st.tiles} tiles)` : st.hills}`;
   function saveToken() {
     try {
       localStorage.setItem('mapboxToken', mapboxToken.trim());
@@ -282,7 +282,7 @@
 
     <div class="terrain">
       <span>{terrainStatus || 'Loading terrain…'}</span>
-      <input placeholder="Mapbox public token (pk…) for real hills" bind:value={mapboxToken} />
+      <input placeholder="Optional: Mapbox public token (pk…)" bind:value={mapboxToken} />
       <button onclick={saveToken}>Use token</button>
     </div>
     <p class="keys">

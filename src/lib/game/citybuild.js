@@ -181,6 +181,125 @@ function obb(pts) {
  * towards the road because of camera perspective, and the street racing needs its footpath).
  */
 /** yAt(x, z): ground height there (buildings sit on the lowest corner of their footprint) */
+/**
+ * Michael Fowler Centre (Warren and Mahoney, 1983): a low drum of dark curtain glass under a rounded
+ * silver eave, and above it the grey precast auditorium, eight big tilted panels framed by paired
+ * concrete fins with slots near the top. r = foyer radius (m).
+ */
+function michaelFowlerCentre(r) {
+  const g = new THREE.Group();
+  const FOYER_H = 10;
+  const TOP = 29;
+  // foyer glass: dark panes, slim mullions, a transom two-thirds up
+  const glass = tex(256, 128, (c, w, h) => {
+    const grd = c.createLinearGradient(0, 0, 0, h);
+    grd.addColorStop(0, '#2a3440');
+    grd.addColorStop(1, '#141a22');
+    c.fillStyle = grd;
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = 'rgba(160,185,205,0.18)';
+    c.fillRect(0, h * 0.08, w, h * 0.25);
+    c.fillStyle = '#5b6168';
+    for (let i = 0; i < 4; i++) c.fillRect((i * w) / 4, 0, 5, h);
+    c.fillRect(0, h * 0.34, w, 4);
+    c.fillRect(0, h - 6, w, 6);
+  });
+  const circ = 2 * Math.PI * r;
+  glass.repeat.set(Math.round(circ / 9), 1);
+  const glassMat = new THREE.MeshStandardMaterial({ map: glass, roughness: 0.15, metalness: 0.5 });
+  const foyer = new THREE.Mesh(new THREE.CylinderGeometry(r - 1.2, r - 1.2, FOYER_H, 48, 1, true), glassMat);
+  foyer.position.y = FOYER_H / 2;
+  g.add(foyer);
+  // the rounded silver eave and the roof deck behind it
+  const metal = new THREE.MeshStandardMaterial({ color: '#b9c0c7', roughness: 0.35, metalness: 0.75 });
+  const eave = new THREE.Mesh(new THREE.TorusGeometry(r - 0.2, 1.25, 10, 64), metal);
+  eave.rotation.x = Math.PI / 2;
+  eave.scale.z = 0.85;
+  eave.position.y = FOYER_H + 0.6;
+  g.add(eave);
+  const deck = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.66, r - 0.2, 1.6, 48), metal);
+  deck.position.y = FOYER_H + 1.2;
+  g.add(deck);
+  // auditorium panels: pale precast, horizontal joints, a seam down the middle of each face
+  const panel = tex(128, 256, (c, w, h) => {
+    c.fillStyle = '#a3a3a0';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 400; i++) {
+      c.fillStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '60,60,60'},0.05)`;
+      c.fillRect(Math.random() * w, Math.random() * h, 3, 3);
+    }
+    c.fillStyle = '#7c7c79';
+    for (let i = 1; i < 7; i++) c.fillRect(0, (i * h) / 7, w, 2);
+    c.fillRect(w / 2 - 1, 0, 3, h);
+    c.fillStyle = 'rgba(0,0,0,0.12)';
+    c.fillRect(0, 0, 6, h);
+    c.fillRect(w - 6, 0, 6, h);
+  });
+  panel.wrapS = panel.wrapT = THREE.ClampToEdgeWrapping;
+  const rb = r * 0.6;
+  const rt = r * 0.66; // the faces lean out as they rise
+  const bodyH = TOP - FOYER_H - 1;
+  const bodyGeo = new THREE.CylinderGeometry(rt, rb, bodyH, 8, 1, true);
+  {
+    // one full texture per face
+    const uv = bodyGeo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * 8);
+    panel.wrapS = THREE.RepeatWrapping;
+  }
+  const concrete = new THREE.MeshStandardMaterial({ map: panel, roughness: 0.9 });
+  const body = new THREE.Mesh(bodyGeo, concrete);
+  body.position.y = FOYER_H + 1 + bodyH / 2;
+  g.add(body);
+  const lid = new THREE.Mesh(new THREE.CylinderGeometry(rt - 0.5, rt - 0.5, 0.8, 8), new THREE.MeshStandardMaterial({ color: '#6f706f', roughness: 0.9 }));
+  lid.position.y = TOP - 0.2;
+  g.add(lid);
+  // paired fins at each corner, standing proud of the panels and above the roof line
+  const finMat = new THREE.MeshStandardMaterial({ color: '#8a8782', roughness: 0.95 });
+  const slotMat = new THREE.MeshStandardMaterial({ color: '#2b2c2e', roughness: 1 });
+  const finH = TOP + 1.5 - FOYER_H;
+  const finGeo = new THREE.BoxGeometry(1.1, finH, 4.2);
+  const slotGeo = new THREE.BoxGeometry(0.9, 3.2, 3.2);
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2; // CylinderGeometry corners (radialSegments 8, no offset)
+    const rr = (rb + rt) / 2 + 1.2;
+    const corner = new THREE.Group();
+    corner.position.set(Math.sin(a) * rr, FOYER_H, Math.cos(a) * rr);
+    corner.rotation.y = a;
+    for (const side of [-1, 1]) {
+      const f = new THREE.Mesh(finGeo, finMat);
+      f.position.set(side * 1.05, finH / 2, 0);
+      f.castShadow = true;
+      corner.add(f);
+    }
+    const back = new THREE.Mesh(new THREE.BoxGeometry(1.0, finH, 1.2), finMat);
+    back.position.set(0, finH / 2, -1.5);
+    corner.add(back);
+    for (const side of [-1, 1]) {
+      const sl = new THREE.Mesh(slotGeo, slotMat);
+      sl.position.set(side * 1.05, finH - 4.5, 0.6);
+      sl.scale.x = 1.05;
+      corner.add(sl);
+    }
+    g.add(corner);
+  }
+  // the two stair canopies running down from the foyer roof
+  const canopyMat = new THREE.MeshStandardMaterial({ color: '#9c9c99', roughness: 0.8 });
+  for (const a of [Math.PI / 2 + 0.25, -Math.PI / 2 - 0.25]) {
+    const c = new THREE.Mesh(new THREE.BoxGeometry(5, 0.5, 12), canopyMat);
+    c.position.set(Math.sin(a) * (r + 3), 5.5, Math.cos(a) * (r + 3));
+    c.rotation.y = a;
+    c.rotateX(-0.38);
+    g.add(c);
+  }
+  g.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return g;
+}
+
 export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p, yAt = () => 0, nearTrack = () => true) {
   const baseOf = (pts) => Math.min(...pts.map(([x, z]) => yAt(x, z)));
   const batches = { win: [], glass: [], shed: [], park: [] };
@@ -209,15 +328,7 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p, y
       const r = rClear ?? b.oct[2];
       avoid.push({ x, z, r: r + 4 });
       if (b.style === 'mfc') {
-        // Michael Fowler Centre: brick octagon with a stepped roof
-        const brick = new THREE.MeshStandardMaterial({ color: '#8b5641', roughness: 0.9 });
-        const roof = new THREE.MeshStandardMaterial({ color: '#5d5b57', roughness: 0.8 });
-        const g = new THREE.Group();
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.94, r, b.h * 0.7, 8), brick);
-        base.position.y = (b.h * 0.7) / 2;
-        const top = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.94, b.h * 0.3, 8), roof);
-        top.position.y = b.h * 0.85;
-        g.add(base, top);
+        const g = michaelFowlerCentre(r);
         g.position.set(x, yAt(x, z), z);
         g.rotation.y = Math.PI / 8;
         add(g);

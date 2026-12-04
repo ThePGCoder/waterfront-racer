@@ -2,9 +2,10 @@
 // Real ground heights.
 //  • Central city: LINZ Wellington City LiDAR 1 m DEM (2025, CC BY 4.0), sampled at ~4.7 m in the
 //    wellington-world repo and copied to static/terrain/cbd-dem.json (decimetres).
-//  • Everything else (Mt Victoria, Kelburn, the hills round the harbour): Mapbox Terrain-DEM tiles,
-//    fetched live in the browser when a public Mapbox token is available (VITE_MAPBOX_TOKEN in .env,
-//    or typed into the menu). Without a token the land beyond the LiDAR area stays flat.
+//  • Everything else (Mt Victoria, Kelburn, the hills round the harbour, and the far hills — Kaukau,
+//    the Hutt hills, Eastbourne, the Orongorongos): height tiles fetched live in the browser.
+//    Mapbox Terrain-DEM when a public token is set (VITE_MAPBOX_TOKEN in .env, or the menu);
+//    otherwise the free AWS Terrain Tiles (no token; NZ heights from LINZ's 8 m DEM).
 // Heights are metres above sea level; the game's ground (y = 0) is the waterfront, ~2.5 m above it.
 import { GEO } from './geodata.js';
 
@@ -25,9 +26,21 @@ export function toLonLat(x, z) {
   return [LON0 + lx / M_LON, LAT0 - lz / M_LAT];
 }
 
-const MAPBOX_Z = 14;
-// the area the game ever shows: the harbour basin and the hills round it
+// the near area: the harbour basin and the hills round the city (detailed tiles)
 const EXTENT = { minX: -3200, maxX: 4800, minZ: -4200, maxZ: 3600 };
+// the far ring: everything you can see from the waterfront — Kaukau, the Hutt hills, Eastbourne,
+// the Orongorongos, Miramar (coarse tiles, seen through haze)
+const FAR = { minX: -22000, maxX: 24000, minZ: -26000, maxZ: 16000 };
+const NEAR_Z = 14;
+const FAR_Z = 11;
+
+// Height tile sources, tried in order. Both are fetched by the browser, never stored in the repo.
+//  • Mapbox Terrain-DEM (needs a public token)
+//  • AWS Terrain Tiles / Mapzen "terrarium" (free, no token; NZ comes from LINZ's 8 m DEM)
+const MAPBOX_URL = 'https://api.mapbox.com/v4/mapbox.mapbox-terrain-dem-v1/{z}/{x}/{y}.pngraw?access_token={token}';
+const TERRARIUM_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+const decodeMapbox = (r, g, b) => -10000 + (r * 65536 + g * 256 + b) * 0.1;
+const decodeTerrarium = (r, g, b) => r * 256 + g + b / 256 - 32768;
 
 function tileXY(lon, lat, z) {
   const n = 2 ** z;
@@ -66,13 +79,14 @@ async function loadDEM() {
   };
 }
 
-async function loadMapbox(token, urlTemplate) {
+/** Fetch the height tiles covering `ext` at zoom z. Resolves to { at(x, z), count } or rejects. */
+async function loadTiles(urlTemplate, decode, Z, ext, token = '') {
   const corners = [
-    [EXTENT.minX, EXTENT.minZ],
-    [EXTENT.maxX, EXTENT.minZ],
-    [EXTENT.maxX, EXTENT.maxZ],
-    [EXTENT.minX, EXTENT.maxZ]
-  ].map(([x, z]) => tileXY(...toLonLat(x, z), MAPBOX_Z));
+    [ext.minX, ext.minZ],
+    [ext.maxX, ext.minZ],
+    [ext.maxX, ext.maxZ],
+    [ext.minX, ext.maxZ]
+  ].map(([x, z]) => tileXY(...toLonLat(x, z), Z));
   const tx0 = Math.floor(Math.min(...corners.map((c) => c[0])));
   const tx1 = Math.floor(Math.max(...corners.map((c) => c[0])));
   const ty0 = Math.floor(Math.min(...corners.map((c) => c[1])));
@@ -81,33 +95,32 @@ async function loadMapbox(token, urlTemplate) {
   const jobs = [];
   for (let tx = tx0; tx <= tx1; tx++)
     for (let ty = ty0; ty <= ty1; ty++) {
-      const url = urlTemplate.replace('{z}', MAPBOX_Z).replace('{x}', tx).replace('{y}', ty).replace('{token}', token);
+      const url = urlTemplate.replace('{z}', Z).replace('{x}', tx).replace('{y}', ty).replace('{token}', token);
       jobs.push(
         fetch(url)
           .then((r) => {
-            if (!r.ok) throw new Error(`Mapbox tile ${tx}/${ty}: HTTP ${r.status}`);
+            if (!r.ok) throw new Error(`height tile ${Z}/${tx}/${ty}: HTTP ${r.status}`);
             return r.blob();
           })
-          .then((b) => createImageBitmap(b))
+          .then((b) => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }))
           .then((img) => {
             const c = new OffscreenCanvas(img.width, img.height);
             const g = c.getContext('2d', { willReadFrequently: true });
             g.drawImage(img, 0, 0);
             const px = g.getImageData(0, 0, img.width, img.height).data;
             const h = new Float32Array(img.width * img.height);
-            // Terrain-RGB: height = -10000 + (R·65536 + G·256 + B) · 0.1
-            for (let i = 0; i < h.length; i++) h[i] = -10000 + (px[i * 4] * 65536 + px[i * 4 + 1] * 256 + px[i * 4 + 2]) * 0.1;
+            for (let i = 0; i < h.length; i++) h[i] = decode(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]);
             tiles.set(`${tx},${ty}`, { w: img.width, h: img.height, data: h });
           })
       );
     }
   const results = await Promise.allSettled(jobs);
   const failed = results.filter((r) => r.status === 'rejected');
-  if (!tiles.size) throw failed[0]?.reason ?? new Error('no terrain tiles');
-  if (failed.length) console.warn(`${failed.length} terrain tiles missing`, failed[0].reason);
+  if (!tiles.size) throw failed[0]?.reason ?? new Error('no height tiles');
+  if (failed.length) console.warn(`${failed.length} height tiles missing`, failed[0].reason);
   return {
     at(x, z) {
-      const [fx, fy] = tileXY(...toLonLat(x, z), MAPBOX_Z);
+      const [fx, fy] = tileXY(...toLonLat(x, z), Z);
       const t = tiles.get(`${Math.floor(fx)},${Math.floor(fy)}`);
       if (!t) return null;
       const px = (fx - Math.floor(fx)) * (t.w - 1);
@@ -125,56 +138,71 @@ async function loadMapbox(token, urlTemplate) {
   };
 }
 
+/** Try each source in turn for this area; returns { tiles, source } or null. */
+async function firstWorking(sources, Z, ext) {
+  for (const s of sources) {
+    try {
+      return { tiles: await loadTiles(s.url, s.decode, Z, ext, s.token), source: s.name };
+    } catch (e) {
+      console.warn(`${s.name} heights unavailable`, e);
+    }
+  }
+  return null;
+}
+
 let loading = null;
 let loadingKey = null;
 
 /**
- * Load the ground model. Resolves to { elevation(x, z) → metres ASL | null, status }.
- * Never rejects: if a source fails the game falls back to flat ground there.
+ * Load the ground model. Resolves to { elevation(x, z), farElevation(x, z), status }.
+ * Never rejects: if every source fails, the land there stays flat.
  */
 export function loadTerrain({ mapboxToken = '', mapboxUrl = '' } = {}) {
   const token = mapboxToken || import.meta.env.VITE_MAPBOX_TOKEN || '';
-  if (loading && loadingKey === token + mapboxUrl) return loading;
-  loadingKey = token + mapboxUrl;
-  const urlT = mapboxUrl || import.meta.env.VITE_TERRAIN_TILES || 'https://api.mapbox.com/v4/mapbox.mapbox-terrain-dem-v1/{z}/{x}/{y}.pngraw?access_token={token}';
+  const key = token + '|' + mapboxUrl;
+  if (loading && loadingKey === key) return loading;
+  loadingKey = key;
+  const sources = [];
+  if (mapboxUrl || import.meta.env.VITE_TERRAIN_TILES) sources.push({ name: 'custom', url: mapboxUrl || import.meta.env.VITE_TERRAIN_TILES, decode: decodeMapbox, token });
+  else if (token) sources.push({ name: 'Mapbox', url: MAPBOX_URL, decode: decodeMapbox, token });
+  sources.push({ name: 'AWS Terrain Tiles', url: import.meta.env.VITE_TERRARIUM_TILES || TERRARIUM_URL, decode: decodeTerrarium });
   loading = (async () => {
-    const status = { lidar: false, mapbox: token || mapboxUrl ? 'loading' : 'no token', tiles: 0 };
-    let dem = null;
-    let mb = null;
-    try {
-      dem = await loadDEM();
-      status.lidar = true;
-    } catch (e) {
-      console.warn('LiDAR terrain unavailable', e);
-    }
-    if (token || import.meta.env.VITE_TERRAIN_TILES || mapboxUrl) {
-      try {
-        mb = await loadMapbox(token, urlT);
-        status.mapbox = 'ok';
-        status.tiles = mb.count;
-      } catch (e) {
-        console.warn('Mapbox terrain unavailable', e);
-        status.mapbox = 'failed: ' + e.message;
-      }
-    }
+    const status = { lidar: false, hills: 'loading', source: null, tiles: 0, far: false };
+    const [demR, nearR, farR] = await Promise.allSettled([loadDEM(), firstWorking(sources, NEAR_Z, EXTENT), firstWorking(sources, FAR_Z, FAR)]);
+    const dem = demR.status === 'fulfilled' ? demR.value : null;
+    if (!dem) console.warn('LiDAR terrain unavailable', demR.reason);
+    status.lidar = !!dem;
+    const near = nearR.status === 'fulfilled' ? nearR.value : null;
+    const far = farR.status === 'fulfilled' ? farR.value : null;
+    status.hills = near ? 'ok' : 'unavailable';
+    status.source = near?.source ?? far?.source ?? null;
+    status.tiles = (near?.tiles.count ?? 0) + (far?.tiles.count ?? 0);
+    status.far = !!far;
+    // kept for the menu's older wording
+    status.mapbox = near?.source === 'Mapbox' ? 'ok' : token ? 'failed' : 'no token';
+    const nearAt = (x, z) => near?.tiles.at(x, z) ?? far?.tiles.at(x, z) ?? null;
     return {
       status,
-      hasHills: !!mb,
+      hasHills: !!(near || far),
       /** metres above sea level at world (x, z), or null where no source covers it */
       elevation(x, z) {
         const [lx, lz] = toLocal(x, z);
         const a = dem?.at(lx, lz) ?? null;
-        const b = mb?.at(x, z) ?? null;
+        const b = nearAt(x, z);
         if (a == null) return b;
         if (b == null) return a;
-        const w = dem.weight(lx, lz); // feather LiDAR into Mapbox at the edge of the LiDAR area
+        const w = dem.weight(lx, lz); // feather the LiDAR into the tiles at the edge of the LiDAR area
         return a * w + b * (1 - w);
       },
-      /** true where the LiDAR covers (useful for falloff without Mapbox) */
+      /** coarse heights for the far ring */
+      farElevation(x, z) {
+        return far?.tiles.at(x, z) ?? near?.tiles.at(x, z) ?? null;
+      },
       lidarBounds: dem?.bounds ?? null
     };
   })();
   return loading;
 }
 
+export const TERRAIN_FAR = FAR;
 export const TERRAIN_EXTENT = EXTENT;

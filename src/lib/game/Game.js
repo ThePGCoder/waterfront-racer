@@ -34,7 +34,7 @@ export class Game {
     this.shakeAmp = 0;
     this.T = new Track(layoutForYear(year));
 
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true }));
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true }));
     r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -44,8 +44,8 @@ export class Game {
     const scene = (this.scene = new THREE.Scene());
     scene.background = new THREE.Color('#a9c4d6');
     // aerial perspective: distant hills and the far side of the harbour fade into haze
-    scene.fog = new THREE.Fog('#c3d4de', 500, 4200);
-    this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 9000);
+    scene.fog = new THREE.Fog('#c3d4de', 700, 26000);
+    this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 45000);
 
     scene.add(new THREE.HemisphereLight('#dce9f5', '#5f5a4c', 1.25));
     const sun = (this.sun = new THREE.DirectionalLight('#fff1d8', 2.4));
