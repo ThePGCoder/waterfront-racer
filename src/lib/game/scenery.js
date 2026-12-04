@@ -7,6 +7,7 @@ import { TRACK_WIDTH as W, SAMPLES, J, LANE, onLand, pointInPoly, EAST_LAND, NOR
 import { AERIAL, AERIAL_BOUNDS, WATER, BUILDINGS } from './geodata.js';
 import { buildTracedCity } from './citybuild.js';
 import { buildCrowd } from './crowd.js';
+import { hipGeometry } from './heritage.js';
 import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, pohutukawaGeometry, cabbageTreeGeometry, makeSky } from './nature.js';
 
 const S = AERIAL.metresPerPx;
@@ -650,18 +651,63 @@ export function buildScenery(scene, T, year = 1996) {
       });
     };
     // after nudging, a footprint the circuit still runs through is dropped (returns null)
-    const clearOrNull = (pts, radius = 0) => {
-      const out = keepClear(pts, radius);
-      const ring = radius ? Array.from({ length: 8 }, (_, k) => [out[0][0] + radius * Math.cos((k * Math.PI) / 4), out[0][1] + radius * Math.sin((k * Math.PI) / 4)]) : out;
-      for (let i = 0; i < ring.length; i++) {
-        const [ax, az] = ring[i];
-        const [bx, bz] = ring[(i + 1) % ring.length];
-        const L = Math.hypot(bx - ax, bz - az);
-        for (let d = 0; d <= L; d += 1) if (T.distTo(ax + ((bx - ax) * d) / L, az + ((bz - az) * d) / L) < W / 2 + 1) return null;
+    // Buildings stay on their photo footprint. Where a footprint overlaps the circuit, the
+    // overlapping part is cut off (clipped along the road edge) rather than the building being
+    // slid somewhere it never stood; if most of it would go, it is left out.
+    const need = W / 2 + 2.5;
+    const polyArea = (p) => Math.abs(p.reduce((a, [x, z], i) => a + x * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * z, 0) / 2);
+    const clipHalf = (poly, px, pz, nx, nz, keepSide) => {
+      // keep points with keepSide * ((p - P)·n) >= need
+      const f = ([x, z]) => keepSide * ((x - px) * nx + (z - pz) * nz) - need;
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const fa = f(a);
+        const fb = f(b);
+        if (fa >= 0) out.push(a);
+        if (fa >= 0 !== fb >= 0) {
+          const t = fa / (fa - fb);
+          out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
       }
-      // circuit passing right through the middle
-      for (let i = 0; i < T.samples.length; i += 4) if (pointInPoly(T.samples[i].x, T.samples[i].z, ring)) return null;
       return out;
+    };
+    const clearOrNull = (pts, radius = 0) => {
+      if (radius) {
+        // round/octagonal buildings stay centred on their footprint; the radius shrinks to
+        // the road edge if needed (the traced outline includes forecourts and roof overhang)
+        const [[x, z]] = pts;
+        const r = Math.min(radius, T.distTo(x, z) - need);
+        return r >= radius * 0.7 ? [[x, z, r]] : null;
+      }
+      const a0 = polyArea(pts);
+      let poly = pts;
+      for (let it = 0; it < 8; it++) {
+        // the worst point of the outline (edges sampled every metre)
+        let worst = null;
+        for (let k = 0; k < poly.length; k++) {
+          const [ax, az] = poly[k];
+          const [bx, bz] = poly[(k + 1) % poly.length];
+          const L = Math.hypot(bx - ax, bz - az) || 1;
+          for (let d = 0; d <= L; d += 1) {
+            const x = ax + ((bx - ax) * d) / L;
+            const z = az + ((bz - az) * d) / L;
+            const dd = T.distTo(x, z);
+            if (dd < need - 0.05 && (!worst || dd < worst.d)) worst = { d: dd, x, z };
+          }
+        }
+        if (!worst) break;
+        const i = T.nearestGlobal(worst.x, worst.z);
+        const p = T.samples[i];
+        const n = T.normals[i];
+        const cx = poly.reduce((a, q) => a + q[0], 0) / poly.length;
+        const cz = poly.reduce((a, q) => a + q[1], 0) / poly.length;
+        const side = Math.sign((cx - p.x) * n.x + (cz - p.z) * n.z) || 1;
+        poly = clipHalf(poly, p.x, p.z, n.x, n.z, side);
+        if (poly.length < 3) return null;
+      }
+      return polyArea(poly) >= 0.35 * a0 ? poly : null;
     };
     clearOrNull.nudge = keepClear;
     const city = buildTracedCity(scene, year, face, clearOrNull);
@@ -963,12 +1009,16 @@ export function buildScenery(scene, T, year = 1996) {
     }
     addMesh(new THREE.CylinderGeometry(r * 0.55, r * 0.64, 6, 32), lmMat('#8e7c63'), bx, 39, bz);
     avoid.push({ x: bx, z: bz, r: r + 10, special: true });
-    const ogb = [PX(4000, 1300), PX(4400, 1300), PX(4400, 1600), PX(4000, 1600)];
-    const ox = (ogb[0][0] + ogb[2][0]) / 2;
-    const oz = (ogb[0][1] + ogb[2][1]) / 2;
-    addMesh(new THREE.BoxGeometry(Math.abs(ogb[2][0] - ogb[0][0]) * 0.8, 16, Math.abs(ogb[2][1] - ogb[0][1]) * 0.8), lmMat('#e3d9c2'), ox, 8, oz);
-    addMesh(new THREE.ConeGeometry(Math.abs(ogb[2][0] - ogb[0][0]) * 0.55, 6, 4), lmMat('#a14f3f'), ox, 19, oz, Math.PI / 4);
-    avoid.push({ x: ox, z: oz, r: 80, special: true });
+    // Old Government Buildings: the big red-roofed timber building across Lambton Quay (traced from the photo)
+    const ogb = [PX(4315, 1366), PX(4432, 1286), PX(4586, 1496), PX(4469, 1570)];
+    const ox = ogb.reduce((a, p) => a + p[0], 0) / 4;
+    const oz = ogb.reduce((a, p) => a + p[1], 0) / 4;
+    const oLen = Math.hypot(ogb[2][0] - ogb[1][0], ogb[2][1] - ogb[1][1]);
+    const oDep = Math.hypot(ogb[1][0] - ogb[0][0], ogb[1][1] - ogb[0][1]);
+    const oAng = Math.atan2(ogb[2][1] - ogb[1][1], ogb[2][0] - ogb[1][0]);
+    addMesh(new THREE.BoxGeometry(oLen, 14, oDep), lmMat('#e3d9c2'), ox, 7, oz, -oAng);
+    addMesh(hipGeometry(oLen + 1, oDep + 1, 6, (oDep + 1) * 0.45), lmMat('#a14f3f'), ox, 14, oz, -oAng);
+    avoid.push({ x: ox, z: oz, r: Math.max(oLen, oDep) / 2 + 5, special: true });
   }
 
   // --- procedural city blocks ----------------------------------------------
@@ -988,7 +1038,7 @@ export function buildScenery(scene, T, year = 1996) {
       const w = 14 + rand() * 12;
       const d = 14 + rand() * 12;
       // whole footprint (half-diagonal) must clear the barriers + footpath
-      if (T.distTo(x, z) < W / 2 + 6 + Math.hypot(w, d) / 2) continue;
+      if (T.distTo(x, z) < 100 + Math.hypot(w, d) / 2) continue; // no made-up buildings within 100 m of the circuit
       if (pointInPoly(x, z, T.loopPoly)) continue;
       if (avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r)) continue;
       if (rand() < 0.12) continue; // the odd carpark / gap

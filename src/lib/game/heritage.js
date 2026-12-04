@@ -117,7 +117,7 @@ function prism(width, height, depth, mat) {
 }
 
 /** Hipped frustum: base W×D at y=0, top (W-2i)×(D-2i) at y=H, closed on top. */
-function hipGeometry(W, D, H, inset) {
+export function hipGeometry(W, D, H, inset) {
   const b = [[-W / 2, -D / 2], [W / 2, -D / 2], [W / 2, D / 2], [-W / 2, D / 2]];
   const t = [[-W / 2 + inset, -D / 2 + inset], [W / 2 - inset, -D / 2 + inset], [W / 2 - inset, D / 2 - inset], [-W / 2 + inset, D / 2 - inset]];
   const pos = [];

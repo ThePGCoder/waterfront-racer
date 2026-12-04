@@ -202,8 +202,8 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
     if (b.oct) {
       const moved = keepClear([[b.oct[0], b.oct[1]]], b.oct[2]);
       if (!moved) continue;
-      const [[x, z]] = moved;
-      const r = b.oct[2];
+      const [[x, z, rClear]] = moved;
+      const r = rClear ?? b.oct[2];
       avoid.push({ x, z, r: r + 4 });
       if (b.style === 'mfc') {
         // Michael Fowler Centre: brick octagon with a stepped roof
