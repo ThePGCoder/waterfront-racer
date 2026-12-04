@@ -150,6 +150,55 @@ async function firstWorking(sources, Z, ext) {
   return null;
 }
 
+/** Stitch Mapbox satellite tiles covering `ext` at zoom Z into one canvas. Resolves to { canvas, uvOf } or rejects. */
+async function loadImagery(token, Z, ext) {
+  const corners = [
+    [ext.minX, ext.minZ],
+    [ext.maxX, ext.minZ],
+    [ext.maxX, ext.maxZ],
+    [ext.minX, ext.maxZ]
+  ].map(([x, z]) => tileXY(...toLonLat(x, z), Z));
+  const tx0 = Math.floor(Math.min(...corners.map((c) => c[0])));
+  const tx1 = Math.floor(Math.max(...corners.map((c) => c[0])));
+  const ty0 = Math.floor(Math.min(...corners.map((c) => c[1])));
+  const ty1 = Math.floor(Math.max(...corners.map((c) => c[1])));
+  const nx = tx1 - tx0 + 1;
+  const ny = ty1 - ty0 + 1;
+  const T = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = nx * T;
+  canvas.height = ny * T;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#8c8a80';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  const jobs = [];
+  for (let tx = tx0; tx <= tx1; tx++)
+    for (let ty = ty0; ty <= ty1; ty++) {
+      const url = `https://api.mapbox.com/v4/mapbox.satellite/${Z}/${tx}/${ty}.jpg90?access_token=${token}`;
+      jobs.push(
+        fetch(url)
+          .then((r) => {
+            if (!r.ok) throw new Error(`satellite ${Z}/${tx}/${ty}: HTTP ${r.status}`);
+            return r.blob();
+          })
+          .then((b) => createImageBitmap(b))
+          .then((im) => g.drawImage(im, (tx - tx0) * T, (ty - ty0) * T, T, T))
+      );
+    }
+  const res = await Promise.allSettled(jobs);
+  const ok = res.filter((r) => r.status === 'fulfilled').length;
+  if (!ok) throw res[0]?.reason ?? new Error('no satellite tiles');
+  return {
+    canvas,
+    count: ok,
+    /** world (x, z) → texture uv (flipY) */
+    uvOf(x, z) {
+      const [fx, fy] = tileXY(...toLonLat(x, z), Z);
+      return [(fx - tx0) / nx, 1 - (fy - ty0) / ny];
+    }
+  };
+}
+
 let loading = null;
 let loadingKey = null;
 
@@ -167,8 +216,21 @@ export function loadTerrain({ mapboxToken = '', mapboxUrl = '' } = {}) {
   else if (token) sources.push({ name: 'Mapbox', url: MAPBOX_URL, decode: decodeMapbox, token });
   sources.push({ name: 'AWS Terrain Tiles', url: import.meta.env.VITE_TERRARIUM_TILES || TERRARIUM_URL, decode: decodeTerrarium });
   loading = (async () => {
-    const status = { lidar: false, hills: 'loading', source: null, tiles: 0, far: false };
-    const [demR, nearR, farR] = await Promise.allSettled([loadDEM(), firstWorking(sources, NEAR_Z, EXTENT), firstWorking(sources, FAR_Z, FAR)]);
+    const status = { lidar: false, hills: 'loading', source: null, tiles: 0, far: false, satellite: 'no token' };
+    const sat = token && typeof document !== 'undefined';
+    const [demR, nearR, farR, imgNearR, imgFarR] = await Promise.allSettled([
+      loadDEM(),
+      firstWorking(sources, NEAR_Z, EXTENT),
+      firstWorking(sources, FAR_Z, FAR),
+      sat ? loadImagery(token, 15, EXTENT) : Promise.reject(new Error('no token')),
+      sat ? loadImagery(token, 12, FAR) : Promise.reject(new Error('no token'))
+    ]);
+    const imagery = {
+      near: imgNearR.status === 'fulfilled' ? imgNearR.value : null,
+      far: imgFarR.status === 'fulfilled' ? imgFarR.value : null
+    };
+    if (sat && !imagery.near) console.warn('Mapbox satellite unavailable', imgNearR.reason);
+    status.satellite = imagery.near ? 'on' : sat ? 'failed' : 'no token';
     const dem = demR.status === 'fulfilled' ? demR.value : null;
     if (!dem) console.warn('LiDAR terrain unavailable', demR.reason);
     status.lidar = !!dem;
@@ -198,7 +260,9 @@ export function loadTerrain({ mapboxToken = '', mapboxUrl = '' } = {}) {
       farElevation(x, z) {
         return far?.tiles.at(x, z) ?? near?.tiles.at(x, z) ?? null;
       },
-      lidarBounds: dem?.bounds ?? null
+      lidarBounds: dem?.bounds ?? null,
+      /** Mapbox satellite canvases + uv mappers (null without a token) */
+      imagery
     };
   })();
   return loading;

@@ -128,7 +128,7 @@
   // real hills: LiDAR for the CBD; Mapbox (VITE_MAPBOX_TOKEN in .env) or free height tiles elsewhere
   let terrainStatus = $state('');
   const terrainText = (st) =>
-    `Terrain: ${st.lidar ? 'LINZ LiDAR (CBD)' : 'no LiDAR'} · Hills: ${st.hills === 'ok' ? `${st.source} (${st.tiles} tiles)` : st.hills}`;
+    `Terrain: ${st.lidar ? 'LINZ LiDAR (CBD)' : 'no LiDAR'} · Hills: ${st.hills === 'ok' ? `${st.source} (${st.tiles} tiles)` : st.hills} · Satellite: ${st.satellite}${st.satellite === 'on' ? ' (© Mapbox © OpenStreetMap)' : ''}`;
   loadTerrain().then((t) => (terrainStatus = terrainText(t.status)));
 
   async function startRace() {

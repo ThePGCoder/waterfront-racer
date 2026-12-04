@@ -240,7 +240,11 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
     photo.map = map;
     photo.uvOf = uvOf;
     // ground draped over the real terrain (flat along the circuit, rising into the hills)
-    const sheet = (minX, maxX, minZ, maxZ, step, uvAt, mat, lift = 0) => {
+    // the old photos only cover the flat land: where the ground climbs above this (game y), they stop,
+    // and the terrain beyond (satellite with a Mapbox token, else coloured by height) takes over
+    const PHOTO_MAX_Y = 10;
+    const flat = (x, z) => groundY(x, z) <= PHOTO_MAX_Y;
+    const sheet = (minX, maxX, minZ, maxZ, step, uvAt, mat, lift = 0, keep = null) => {
       const nx = Math.ceil((maxX - minX) / step) + 1;
       const nz = Math.ceil((maxZ - minZ) / step) + 1;
       const pos = new Float32Array(nx * nz * 3);
@@ -250,7 +254,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
           const x = Math.min(maxX, minX + i * step);
           const z = Math.min(maxZ, minZ + j * step);
           const k = j * nx + i;
-          pos.set([x, groundY(x, z) + lift, z], k * 3);
+          pos.set([x, keep && !keep(x, z) ? -8 : groundY(x, z) + lift, z], k * 3);
           if (uv) uv.set(uvAt(x, z), k * 2);
         }
       const idx = [];
@@ -272,7 +276,8 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
     const ground = sheet(
       B.minX, B.maxX, B.minZ, B.maxZ, 5, uvOf,
       new THREE.MeshStandardMaterial({ map, alphaMap: mask, alphaTest: 0.5, roughness: 1, color: '#e4e2dc' }),
-      -0.05
+      -0.05,
+      flat
     );
     photo.mats = [ground.material];
 
@@ -291,18 +296,27 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
       const g88 = sheet(
         Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs), 5, uv88,
         new THREE.MeshStandardMaterial({ map: map88, alphaMap: mask88, alphaTest: 0.5, roughness: 1, color: '#e8e6e0' }),
-        -0.07
+        -0.07,
+        flat
       );
       photo.mats.push(g88.material);
       photo.alt = [{ mat: g88.material, map: map88 }];
     }
 
-    // everything beyond the photos: real terrain, coloured by height (no imagery)
+    // everything beyond the photos (and the hills inside them): real terrain, draped with Mapbox
+    // satellite when a token is set, else coloured by height
     {
       const E = TERRAIN_EXTENT;
-      const step = 30;
-      const outer = sheet(E.minX, E.maxX, E.minZ, E.maxZ, step, null,
-        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), -0.3);
+      const step = 20;
+      const sat = terrain?.imagery?.near;
+      let mat;
+      if (sat) {
+        const tex = new THREE.CanvasTexture(sat.canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1 });
+      } else mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+      const outer = sheet(E.minX, E.maxX, E.minZ, E.maxZ, step, sat ? (x, z) => sat.uvOf(x, z) : null, mat, -0.3);
       const p = outer.geometry.attributes.position;
       const col = new Float32Array(p.count * 3);
       const urban = new THREE.Color('#a8a296');
@@ -313,9 +327,9 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
         const x = p.getX(i);
         const z = p.getZ(i);
         const e = terrain?.elevation(x, z);
-        const underPhoto = (x > B.minX + 15 && x < B.maxX - 15 && z > B.minZ + 15 && z < B.maxZ - 15) || pointInPoly(x, z, COVER88);
-        if (underPhoto) {
-          p.setY(i, -4); // the photos carry the ground here
+        const inPhoto = (x > B.minX + 15 && x < B.maxX - 15 && z > B.minZ + 15 && z < B.maxZ - 15) || pointInPoly(x, z, COVER88);
+        if (inPhoto && p.getY(i) <= PHOTO_MAX_Y - 1) {
+          p.setY(i, -4); // flat land: the photos carry the ground here
           col.set([urban.r, urban.g, urban.b], i * 3);
           continue;
         }
@@ -329,7 +343,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
         }
         col.set([c.r, c.g, c.b], i * 3);
       }
-      outer.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      if (!sat) outer.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
       outer.geometry.computeVertexNormals();
     }
 
@@ -377,7 +391,20 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
       g.setAttribute('color', new THREE.BufferAttribute(col, 3));
       g.setIndex(idx);
       g.computeVertexNormals();
-      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+      const fsat = terrain.imagery?.far;
+      let fmat;
+      if (fsat) {
+        const uv = new Float32Array(nx * nz * 2);
+        for (let j = 0; j < nz; j++)
+          for (let i = 0; i < nx; i++)
+            uv.set(fsat.uvOf(Math.min(F.maxX, F.minX + i * step), Math.min(F.maxZ, F.minZ + j * step)), (j * nx + i) * 2);
+        g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        const tex = new THREE.CanvasTexture(fsat.canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        fmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1 });
+      } else fmat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+      const m = new THREE.Mesh(g, fmat);
       m.name = 'far hills';
       scene.add(m);
     }
