@@ -12,7 +12,6 @@ import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, pohutukawaGeom
 
 const S = AERIAL.metresPerPx;
 const PX = (u, v) => [(v - AERIAL.v0) * S, -(u - AERIAL.u0) * S];
-const insideAerial = (x, z) => x >= AERIAL_BOUNDS.minX && x <= AERIAL_BOUNDS.maxX && z >= AERIAL_BOUNDS.minZ && z <= AERIAL_BOUNDS.maxZ;
 
 // ---------- small helpers --------------------------------------------------
 function rng(seed) {
@@ -179,32 +178,6 @@ const checkerTex = () =>
       }
   });
 
-/** Building facade: one 6 m × 4 m bay. Pixel (0..3,0..3) is plain wall (used for roofs). */
-const windowTex = () =>
-  canvasTex(64, 64, (g, w, h) => {
-    g.fillStyle = '#ffffff';
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = '#3d4a56';
-    g.fillRect(8, 18, 48, 30);
-    g.fillStyle = 'rgba(160,190,210,0.35)';
-    g.fillRect(8, 18, 20, 30);
-    g.fillStyle = '#d8d8d8';
-    g.fillRect(31, 18, 2, 30);
-  });
-
-const glassTex = () =>
-  canvasTex(64, 64, (g, w, h) => {
-    const grd = g.createLinearGradient(0, 0, w, h);
-    grd.addColorStop(0, '#9fb7c4');
-    grd.addColorStop(1, '#54707f');
-    g.fillStyle = '#ffffff';
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = grd;
-    g.fillRect(4, 10, 56, 50);
-    g.fillStyle = 'rgba(255,255,255,0.25)';
-    g.fillRect(4, 10, 56, 4);
-  });
-
 const bannerTex = (text, bg, fg) =>
   canvasTex(
     512,
@@ -222,43 +195,6 @@ const bannerTex = (text, bg, fg) =>
   );
 
 // ---------- building geometry (merged, UV-scaled boxes) ----------------------
-const BAY_W = 6;
-const BAY_H = 4;
-function buildingBox(w, h, d, x, z, rotY, color, y0 = 0) {
-  const g = new THREE.BoxGeometry(w, h, d);
-  const uv = g.attributes.uv;
-  // face order: +x, −x, +y, −y, +z, −z (4 verts each)
-  for (let f = 0; f < 6; f++) {
-    for (let v = 0; v < 4; v++) {
-      const k = f * 4 + v;
-      if (f === 2 || f === 3) {
-        uv.setXY(k, 0.02, 0.02); // roof / floor: plain wall pixel
-      } else {
-        const faceW = f < 2 ? d : w;
-        uv.setXY(k, uv.getX(k) * (faceW / BAY_W), uv.getY(k) * (h / BAY_H));
-      }
-    }
-  }
-  g.translate(0, h / 2 + y0, 0);
-  g.rotateY(rotY);
-  g.translate(x, 0, z);
-  const col = new THREE.Color(color);
-  const colors = new Float32Array(g.attributes.position.count * 3);
-  for (let i = 0; i < g.attributes.position.count; i++) {
-    // slightly darker towards the ground floor for a bit of grime
-    const shade = 0.82 + 0.18 * Math.min(1, (g.attributes.position.getY(i) - y0) / 12);
-    colors[i * 3] = col.r * shade;
-    colors[i * 3 + 1] = col.g * shade;
-    colors[i * 3 + 2] = col.b * shade;
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return g;
-}
-
-const PALETTE_CONCRETE = ['#d9d1c1', '#c9c2b4', '#e6e0d2', '#b8b0a2', '#cfc6b0', '#a89f91', '#e8dcc4'];
-const PALETTE_BRICK = ['#9c5b44', '#8a4f3c', '#a8664b', '#7d4a3a'];
-const PALETTE_PASTEL = ['#c9d7d2', '#d9c9b4', '#e2d4c0', '#b9c6cf', '#d6cfa8'];
-const PALETTE_GLASS = ['#9fb3bd', '#7f97a3', '#b2c0b4', '#8d8f9a', '#5d6f7a', '#a59a83'];
 
 // ---------- main builder ----------------------------------------------------
 export function buildScenery(scene, T, year = 1996) {
@@ -321,6 +257,7 @@ export function buildScenery(scene, T, year = 1996) {
     );
     ground.receiveShadow = true;
     scene.add(ground);
+    photo.mats = [ground.material];
 
     // land outside the photo (neutral urban ground)
     const outer = layer('#a29d92', 0);
@@ -785,6 +722,7 @@ export function buildScenery(scene, T, year = 1996) {
       top.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       top.computeVertexNormals();
       const deck = new THREE.Mesh(top, new THREE.MeshStandardMaterial({ map: photo.map, roughness: 1, color: '#e4e2dc' }));
+      photo.mats.push(deck.material);
       deck.receiveShadow = true;
       scene.add(deck);
 
@@ -1021,62 +959,7 @@ export function buildScenery(scene, T, year = 1996) {
     avoid.push({ x: ox, z: oz, r: Math.max(oLen, oDep) / 2 + 5, special: true });
   }
 
-  // --- procedural city blocks ----------------------------------------------
-  const solidGeos = [];
-  const glassGeos = [];
-
-  // Outside the 1993 photo only — inside it, the traced buildings and the photo itself stand in.
-  const jqRot = 0.17;
-  const CELL = 30;
-  for (let gx = -1500; gx <= 1500; gx += CELL) {
-    for (let gz = -1700; gz <= 1300; gz += CELL) {
-      const jx = gx + (rand() - 0.5) * 8;
-      const jz = gz + (rand() - 0.5) * 8;
-      const x = jx * Math.cos(-jqRot) - jz * Math.sin(-jqRot);
-      const z = jx * Math.sin(-jqRot) + jz * Math.cos(-jqRot);
-      if (insideAerial(x, z) || !onLand(x, z)) continue;
-      const w = 14 + rand() * 12;
-      const d = 14 + rand() * 12;
-      // whole footprint (half-diagonal) must clear the barriers + footpath
-      if (T.distTo(x, z) < 100 + Math.hypot(w, d) / 2) continue; // no made-up buildings within 100 m of the circuit
-      if (pointInPoly(x, z, T.loopPoly)) continue;
-      if (avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r)) continue;
-      if (rand() < 0.12) continue; // the odd carpark / gap
-      // CBD is north-west; Te Aro south; height falls off with distance
-      const cbd = Math.max(0, 1 - Math.hypot(x + 250, z + 350) / 900);
-      const dist = Math.hypot(x, z + 200);
-      if (dist > 1700) continue;
-      let h = 7 + rand() * 12 + cbd * cbd * (20 + rand() * 55);
-      if (dist > 800) h *= 0.6;
-      const glass = cbd > 0.4 && rand() < 0.45;
-      const color = glass
-        ? pick(PALETTE_GLASS)
-        : pick(rand() < 0.3 ? PALETTE_BRICK : rand() < 0.5 ? PALETTE_PASTEL : PALETTE_CONCRETE);
-      (glass ? glassGeos : solidGeos).push(buildingBox(w, h, d, x, z, jqRot + (rand() - 0.5) * 0.05, color));
-      // occasional podium + set-back tower
-      if (h > 40 && rand() < 0.5) {
-        const geo = buildingBox(w * 0.7, h * 0.25, d * 0.7, x, z, jqRot, color, h);
-        (glass ? glassGeos : solidGeos).push(geo);
-      }
-    }
-  }
-  const winT = windowTex();
-  const glsT = glassTex();
-  for (const [geos, tex, rough, metal] of [
-    [solidGeos, winT, 0.9, 0.0],
-    [glassGeos, glsT, 0.35, 0.35]
-  ]) {
-    if (!geos.length) continue;
-    const merged = mergeGeometries(geos, false);
-    const mesh = new THREE.Mesh(
-      merged,
-      new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, roughness: rough, metalness: metal })
-    );
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    scene.add(mesh);
-    geos.forEach((g) => g.dispose());
-  }
+  // (no invented buildings: only what is traced from the 1993 photo, plus the dated landmarks above)
 
   // --- trees, placed where the 1993 photo shows them -------------------------
   {
@@ -1133,6 +1016,15 @@ export function buildScenery(scene, T, year = 1996) {
     });
     scene.add(poles, arms);
   }
+
+  // show / hide the 1993 photo on the ground (plain ground colour instead)
+  out.setPhoto = (on) => {
+    for (const m of photo.mats) {
+      m.map = on ? photo.map : null;
+      m.color.set(on ? '#e4e2dc' : '#a29d92');
+      m.needsUpdate = true;
+    }
+  };
 
   // --- spectators ------------------------------------------------------------
   out.crowd = buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid });

@@ -31,6 +31,14 @@ const SOURCES = {
 };
 
 const templates = {};
+
+// driver's eye in car space (x + = left). The NZ Sierra and Skyline were right-hand drive, the
+// Schnitzer/European M3s left-hand drive.
+const EYES = {
+  m3: new THREE.Vector3(0.36, 1.14, -0.15),
+  skyline: new THREE.Vector3(-0.38, 1.14, -0.15),
+  sierra: new THREE.Vector3(-0.38, 1.14, -0.2)
+};
 let loading = null;
 
 /** Resolves when all models are loaded (or have failed and will use the fallback). */
@@ -167,12 +175,20 @@ function prepare(id, src, scene) {
   // shared materials: make sure glass is see-through but still drawn, everything casts shadows
   for (const r of rest) {
     const m = r.material;
+    if (/window|glass|windscreen/i.test(m.name) && !m.transparent) {
+      // some models ship their windows as solid black panels
+      m.transparent = true;
+      m.opacity = 0.35;
+      m.color.setRGB(0.12, 0.14, 0.16);
+      m.roughness = 0.05;
+      m.metalness = 0.4;
+    }
     if (m.transmission > 0) {
       // real refraction needs an extra render pass per frame: fake it with tinted glass
       m.transmission = 0;
       m.transparent = true;
-      m.opacity = Math.min(m.opacity, 0.45);
-      m.color.multiplyScalar(0.3);
+      m.opacity = Math.min(m.opacity, 0.35);
+      m.color.multiplyScalar(0.55);
     }
     if (m.transparent) m.depthWrite = false;
   }
@@ -275,6 +291,7 @@ export function makeCar(liveryOrId) {
   for (const r of tpl.rest) {
     const m = new THREE.Mesh(r.geo, r.material);
     m.castShadow = !r.material.transparent;
+    m.userData.glass = !!r.material.transparent; // hidden from the driver's seat
     car.add(m);
   }
   const wheels = [];
@@ -294,5 +311,6 @@ export function makeCar(liveryOrId) {
   car.userData.wheels = wheels;
   car.userData.model = livery.model;
   car.userData.glb = true;
+  car.userData.eye = EYES[livery.model];
   return car;
 }

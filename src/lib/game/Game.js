@@ -26,6 +26,8 @@ export class Game {
     this.modelId = model;
     this.keys = new Set();
     this.camMode = 0;
+    this.free = { on: false, pos: new THREE.Vector3(), yaw: 0, pitch: 0, speed: 40 };
+    this.photoOn = true;
     this.muted = false;
     // mouse look: yaw/pitch offsets around the car, zoom distance
     this.look = { yaw: 0, pitch: 0, zoom: 1, dragging: false, idle: 99, lx: 0, ly: 0 };
@@ -61,6 +63,7 @@ export class Game {
 
     const world = buildScenery(scene, this.T, year);
     this.gantryLights = world.gantryLights;
+    this.world = world;
     this.water = world.water;
     this.sky = world.sky;
     this.sceneryStart = world.sceneryStart;
@@ -148,11 +151,16 @@ export class Game {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
       const k = e.key.toLowerCase();
       this.keys.add(k);
-      if (k === 'c') this.camMode = (this.camMode + 1) % 3;
+      if (k === 'c' && !this.free.on) this.camMode = (this.camMode + 1) % 3;
       if (k === 'r') this.player.resetToTrack();
       if (k === 'enter' && this.state === 'finished') this.resetRace();
       if (k === 'm') this.toggleMute();
       if (k === 'o') this.useAO = !this.useAO;
+      if (k === 'p') {
+        this.photoOn = !this.photoOn;
+        this.world.setPhoto?.(this.photoOn);
+      }
+      if (k === 'f') this.toggleFreeCam();
       this.audio?.resume();
     };
     this._ku = (e) => this.keys.delete(e.key.toLowerCase());
@@ -170,6 +178,13 @@ export class Game {
     };
     this._pm = (e) => {
       if (!L.dragging) return;
+      if (this.free.on) {
+        this.free.yaw -= (e.clientX - L.lx) * 0.005;
+        this.free.pitch = Math.max(-1.5, Math.min(1.5, this.free.pitch - (e.clientY - L.ly) * 0.005));
+        L.lx = e.clientX;
+        L.ly = e.clientY;
+        return;
+      }
       L.yaw -= (e.clientX - L.lx) * 0.006;
       L.pitch = Math.max(-0.25, Math.min(1.2, L.pitch + (e.clientY - L.ly) * 0.004));
       L.lx = e.clientX;
@@ -182,6 +197,10 @@ export class Game {
     };
     this._wh = (e) => {
       e.preventDefault();
+      if (this.free.on) {
+        this.free.speed = Math.max(3, Math.min(400, this.free.speed * (e.deltaY > 0 ? 0.85 : 1.18)));
+        return;
+      }
       L.zoom = Math.max(0.5, Math.min(14, L.zoom * (e.deltaY > 0 ? 1.12 : 0.89)));
     };
     this._dbl = () => {
@@ -229,7 +248,8 @@ export class Game {
   _loop = () => {
     this._raf = requestAnimationFrame(this._loop);
     const dt = Math.min(this.clock.getDelta(), 1 / 30);
-    this.step(dt);
+    if (this.free.on) this._freeStep(dt);
+    else this.step(dt);
     if (this.useAO) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
   };
@@ -401,6 +421,65 @@ export class Game {
     return 1 + this.ais.filter((a) => a.dist > this.player.dist).length;
   }
 
+  /** Free camera: fly anywhere to look at the city. The race is paused meanwhile. */
+  toggleFreeCam() {
+    const F = this.free;
+    F.on = !F.on;
+    if (F.on) {
+      const c = this.camera;
+      F.pos.copy(c.position);
+      const d = c.getWorldDirection(new THREE.Vector3());
+      F.yaw = Math.atan2(d.x, d.z);
+      F.pitch = Math.asin(Math.max(-1, Math.min(1, d.y)));
+      this.audio?.ac.suspend();
+      this.message = 'FREE CAM';
+    } else {
+      this.audio?.resume();
+      this.message = '';
+      this.clock.getDelta();
+    }
+    this._emitHud();
+  }
+
+  _freeStep(dt) {
+    const F = this.free;
+    const k = this.keys;
+    const fwd = new THREE.Vector3(Math.sin(F.yaw) * Math.cos(F.pitch), Math.sin(F.pitch), Math.cos(F.yaw) * Math.cos(F.pitch));
+    const right = new THREE.Vector3(-Math.cos(F.yaw), 0, Math.sin(F.yaw));
+    const v = new THREE.Vector3();
+    if (k.has('w') || k.has('arrowup')) v.add(fwd);
+    if (k.has('s') || k.has('arrowdown')) v.sub(fwd);
+    if (k.has('d') || k.has('arrowright')) v.add(right);
+    if (k.has('a') || k.has('arrowleft')) v.sub(right);
+    if (k.has('e') || k.has(' ') || k.has('pageup')) v.y += 1;
+    if (k.has('q') || k.has('pagedown')) v.y -= 1;
+    const boost = k.has('shift') ? 4 : 1;
+    if (v.lengthSq() > 0) F.pos.addScaledVector(v.normalize(), F.speed * boost * dt);
+    F.pos.y = Math.max(0.8, Math.min(2500, F.pos.y));
+    const cam = this.camera;
+    cam.position.copy(F.pos);
+    cam.lookAt(F.pos.clone().add(fwd));
+    if (cam.fov !== 62 || cam.near !== 0.3) {
+      cam.fov = 62;
+      cam.near = 0.3;
+      cam.updateProjectionMatrix();
+    }
+    this._setGlass(true);
+    // keep the world alive: water, crowd, smoke
+    if (this.water) this.water.material.uniforms.time.value += dt * 0.6;
+    if (this.crowd) this.crowd.time.value += dt;
+    this.fx.update(dt, [this.playerMesh, ...this.aiMeshes]);
+    this.fx.setViewport(this.renderer.domElement.height, cam.fov);
+  }
+
+  _setGlass(visible) {
+    if (this._glassVisible === visible) return;
+    this._glassVisible = visible;
+    this.playerMesh.traverse((m) => {
+      if (m.userData.glass) m.visible = visible;
+    });
+  }
+
   _updateCamera(dt) {
     const P = this.player;
     const L = this.look;
@@ -421,10 +500,21 @@ export class Game {
     const fz = Math.cos(h);
     if (!this._camPos) this._camPos = new THREE.Vector3(P.x - fx * 9, 4, P.z - fz * 9);
     let look;
-    if (this.camMode === 1) {
-      // bonnet cam: mouse looks around from the driver's seat
-      this._camPos.set(P.x + Math.sin(P.h) * 0.2, 1.18, P.z + Math.cos(P.h) * 0.2);
-      look = new THREE.Vector3(P.x + fx * 20, 1.0 - L.pitch * 8, P.z + fz * 20);
+    const inCar = this.camMode === 1;
+    this._setGlass(!inCar); // the car's own tinted glass would darken the view from the seat
+    const near = inCar ? 0.05 : 0.3;
+    if (cam.near !== near) {
+      cam.near = near;
+      cam.updateProjectionMatrix();
+    }
+    if (inCar) {
+      // driver's seat: mouse looks around from the driver's eye point
+      const pm = this.playerMesh;
+      pm.updateMatrixWorld();
+      const eye = pm.userData.eye ?? new THREE.Vector3(0, 1.18, 0.2);
+      this._camPos.copy(eye).applyMatrix4(pm.matrixWorld);
+      const dir = new THREE.Vector3(Math.sin(L.yaw), -L.pitch * 0.4 - 0.03, Math.cos(L.yaw)).normalize();
+      look = this._camPos.clone().add(dir.applyQuaternion(pm.quaternion).multiplyScalar(20));
     } else {
       const heli = this.camMode === 2;
       const dist = (heli ? 48 : 8.2) * L.zoom;
