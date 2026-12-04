@@ -125,24 +125,15 @@
     if (preview) preview.shown = null; // swap the turntable to the real model
   });
 
-  // real hills: LiDAR for the CBD, Mapbox Terrain-DEM elsewhere if a public token is set
-  let mapboxToken = $state(typeof localStorage !== 'undefined' ? (localStorage.getItem('mapboxToken') ?? '') : '');
+  // real hills: LiDAR for the CBD; Mapbox (VITE_MAPBOX_TOKEN in .env) or free height tiles elsewhere
   let terrainStatus = $state('');
   const terrainText = (st) =>
     `Terrain: ${st.lidar ? 'LINZ LiDAR (CBD)' : 'no LiDAR'} · Hills: ${st.hills === 'ok' ? `${st.source} (${st.tiles} tiles)` : st.hills}`;
-  function saveToken() {
-    try {
-      localStorage.setItem('mapboxToken', mapboxToken.trim());
-    } catch {
-      /* private mode */
-    }
-    loadTerrain({ mapboxToken: mapboxToken.trim() }).then((t) => (terrainStatus = terrainText(t.status)));
-  }
-  loadTerrain({ mapboxToken: mapboxToken.trim() }).then((t) => (terrainStatus = terrainText(t.status)));
+  loadTerrain().then((t) => (terrainStatus = terrainText(t.status)));
 
   async function startRace() {
     await carsPromise;
-    const terrain = await loadTerrain({ mapboxToken: mapboxToken.trim() });
+    const terrain = await loadTerrain();
     stopPreview();
     inMenu = false;
     hud = null;
@@ -228,26 +219,49 @@
 
 {#if inMenu}
   <div class="menu">
-    <div class="head">
-      <h1>WATERFRONT 500</h1>
-      <p class="sub">Wellington street race · Jervois Quay · 1985–1996</p>
-    </div>
+    <header class="hero">
+      <nav class="topbar">
+        <div class="logo">
+          <svg class="flag" viewBox="0 0 64 40" aria-hidden="true">
+            <path d="M4 34 L18 6 L60 6 L46 34 Z" fill="none" stroke="#fff" stroke-width="3" />
+            {#each [0, 1, 2, 3] as i}
+              <rect x={20 + i * 10} y="8" width="5" height="6" fill="#fff" transform="skewX(-26)" />
+              <rect x={25 + i * 10} y="14" width="5" height="6" fill="#fff" transform="skewX(-26)" />
+              <rect x={20 + i * 10} y="20" width="5" height="6" fill="#fff" transform="skewX(-26)" />
+              <rect x={25 + i * 10} y="26" width="5" height="6" fill="#fff" transform="skewX(-26)" />
+            {/each}
+          </svg>
+          <div>
+            <b>WATERFRONT 500</b>
+            <span>WELLINGTON STREET RACES</span>
+          </div>
+        </div>
+        <div class="navlinks"><span class="on">Race</span><span>Hill Climb</span><span>Port Road</span></div>
+      </nav>
+      <div class="herotext">
+        <p class="eyebrow">— WELLINGTON HARBOUR —</p>
+        <h1>STREET RACES</h1>
+        <p class="tagline">THE CAPITAL'S ICONIC CIRCUIT</p>
+        <p class="pill">JERVOIS QUAY · 1985–1996 · TOURING CARS</p>
+      </div>
+      <div class="facts">
+        <div><b>Wellington Waterfront</b><span>Historic street racing</span></div>
+        <div><b>{layout.name}</b><span>{layout.era}</span></div>
+        <div><b>Winners {year}</b><span>{WINNERS[year]}</span></div>
+      </div>
+    </header>
 
     <section>
-      <h3>Year</h3>
+      <h3>YEAR</h3>
       <div class="years">
         {#each YEARS as y}
           <button class:sel={y === year} onclick={() => (year = y)}>{y}</button>
         {/each}
       </div>
-      <div class="info">
-        <b>{layout.name}</b> ({layout.era})<br />
-        <span class="dim">Winners {year}: {WINNERS[year]}</span>
-      </div>
     </section>
 
     <section class="cars">
-      <h3>Car</h3>
+      <h3>CAR</h3>
       <div class="carrow">
         <div class="cards">
           {#each Object.entries(MODELS) as [id, m]}
@@ -262,29 +276,31 @@
       </div>
     </section>
 
-    <button class="go" onclick={startRace}>{carsLoaded ? 'RACE ▶' : 'LOADING CARS…'}</button>
+    <button class="go" onclick={startRace}>{carsLoaded ? 'RACE →' : 'LOADING CARS…'}</button>
 
     <section class="soon">
-      <h3>More Wellington events</h3>
+      <h3>MORE WELLINGTON EVENTS</h3>
       <div class="soonrow">
-        <div class="sooncard">
-          <b>Mt Vic Hill Climb</b>
-          <span>Up Alexandra Road to the lookout — against the clock</span>
-          <em>Coming soon</em>
+        <div class="sooncard" style="background-image: url('/menu/hillclimb.jpg')">
+          <div class="shade">
+            <em>Coming soon</em>
+            <p class="eyebrow small">— WELLINGTON —</p>
+            <b>HILL <i>CLIMB</i></b>
+            <span>Mt Victoria · up Alexandra Road to the lookout, against the clock</span>
+          </div>
         </div>
-        <div class="sooncard">
-          <b>Port Road</b>
-          <span>Waterloo Quay and Aotea Quay, through the port gates</span>
-          <em>Coming soon</em>
+        <div class="sooncard" style="background-image: url('/menu/portroad.jpg')">
+          <div class="shade">
+            <em>Coming soon</em>
+            <p class="eyebrow small">— WELLINGTON —</p>
+            <b>PORT <i>ROAD</i></b>
+            <span>Waterloo Quay and Aotea Quay, through the port gates</span>
+          </div>
         </div>
       </div>
     </section>
 
-    <div class="terrain">
-      <span>{terrainStatus || 'Loading terrain…'}</span>
-      <input placeholder="Optional: Mapbox public token (pk…)" bind:value={mapboxToken} />
-      <button onclick={saveToken}>Use token</button>
-    </div>
+    <p class="terrain">{terrainStatus || 'Loading terrain…'}</p>
     <p class="keys">
       <kbd>W</kbd>/<kbd>↑</kbd> throttle · <kbd>S</kbd>/<kbd>↓</kbd> brake · <kbd>A</kbd><kbd>D</kbd> steer ·
       <kbd>Space</kbd> handbrake · <kbd>C</kbd> camera · <kbd>R</kbd> reset · <kbd>M</kbd> mute · <kbd>O</kbd> shading · <kbd>P</kbd> 1993 photo · <kbd>F</kbd> free camera (WASD, Q/E, Shift, drag, wheel = speed) ·<kbd>Esc</kbd> menu<br />
@@ -464,39 +480,147 @@
 
   /* ---------------- menu ---------------- */
   .menu {
+    --orange: #f26b1d;
     position: fixed;
     inset: 0;
     overflow: auto;
-    background: radial-gradient(circle at 50% 30%, #12306e, #05070d 75%);
+    background: #0b1424;
     color: #fff;
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 28px 20px;
-    gap: 18px;
+    padding: 0 0 28px;
+    gap: 20px;
   }
-  .head {
-    text-align: center;
+  .hero {
+    position: relative;
+    width: 100%;
+    min-height: 560px;
+    background: linear-gradient(180deg, rgba(8, 18, 38, 0.8) 0%, rgba(8, 18, 38, 0.05) 30%, rgba(8, 18, 38, 0.15) 65%, #0b1424 100%),
+      linear-gradient(90deg, rgba(8, 18, 38, 0.75) 0%, rgba(8, 18, 38, 0) 55%),
+      url('/menu/hero-touring.jpg') center 62% / cover no-repeat;
+    display: flex;
+    flex-direction: column;
+    border-bottom: 3px solid var(--orange);
   }
-  .menu h1 {
-    font-size: 64px;
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 32px;
+  }
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .flag {
+    width: 58px;
+    height: 36px;
+  }
+  .logo b {
+    display: block;
+    font-size: 30px;
+    font-weight: 900;
     font-style: italic;
-    margin: 0;
-    color: #ffd200;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.02em;
+    line-height: 1;
   }
-  .sub {
-    margin: 2px 0 0;
-    opacity: 0.8;
+  .logo span {
+    display: block;
+    font-size: 15px;
+    font-weight: 900;
+    font-style: italic;
+    color: var(--orange);
+    letter-spacing: 0.14em;
+    border-bottom: 2px solid var(--orange);
+    padding-bottom: 2px;
+  }
+  .navlinks {
+    display: flex;
+    gap: 28px;
+    font-size: 17px;
+  }
+  .navlinks span {
+    opacity: 0.85;
+    padding-bottom: 4px;
+  }
+  .navlinks .on {
+    opacity: 1;
+    border-bottom: 3px solid var(--orange);
+  }
+  .herotext {
+    padding: 30px 48px 0;
+  }
+  .eyebrow {
+    margin: 0;
+    letter-spacing: 0.45em;
+    font-size: 20px;
+    font-style: italic;
+  }
+  .eyebrow.small {
+    font-size: 13px;
+    letter-spacing: 0.35em;
+  }
+  .hero h1 {
+    margin: 4px 0 0;
+    font-size: clamp(56px, 9vw, 112px);
+    font-weight: 900;
+    font-style: italic;
+    line-height: 0.95;
+    text-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
+  }
+  .tagline {
+    margin: 6px 0 14px;
+    letter-spacing: 0.42em;
+    font-size: 18px;
+    font-style: italic;
+  }
+  .pill {
+    display: inline-block;
+    margin: 0;
+    background: var(--orange);
+    padding: 7px 26px;
+    font-weight: 900;
+    font-style: italic;
+    letter-spacing: 0.2em;
+    font-size: 15px;
+    clip-path: polygon(4% 0, 100% 0, 96% 100%, 0 100%);
+  }
+  .facts {
+    margin-top: auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0;
+    padding: 0 40px 18px;
+  }
+  .facts div {
+    padding: 0 26px;
+    border-left: 1px solid rgba(255, 255, 255, 0.35);
+    display: flex;
+    flex-direction: column;
+  }
+  .facts div:first-child {
+    border-left: 0;
+    padding-left: 8px;
+  }
+  .facts b {
+    font-size: 19px;
+  }
+  .facts span {
+    font-size: 14px;
+    opacity: 0.85;
+    font-style: italic;
   }
   section {
-    width: min(980px, 100%);
+    width: min(1040px, calc(100% - 40px));
   }
   h3 {
-    margin: 0 0 8px;
-    letter-spacing: 0.2em;
-    font-size: 13px;
-    color: #ffd200;
+    margin: 0 0 10px;
+    letter-spacing: 0.3em;
+    font-size: 14px;
+    font-style: italic;
+    color: var(--orange);
   }
   .years {
     display: flex;
@@ -505,9 +629,9 @@
   }
   .years button,
   .card {
-    background: rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.06);
     color: #fff;
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 6px;
     cursor: pointer;
     font-family: inherit;
@@ -518,13 +642,9 @@
     font-weight: 700;
   }
   .sel {
-    background: #ffd200 !important;
-    color: #111 !important;
-    border-color: #ffd200 !important;
-  }
-  .info {
-    margin-top: 8px;
-    font-size: 15px;
+    background: var(--orange) !important;
+    color: #fff !important;
+    border-color: var(--orange) !important;
   }
   .carrow {
     display: flex;
@@ -564,77 +684,72 @@
     background: radial-gradient(circle at 50% 60%, #3b4558, #141922);
   }
   .go {
-    background: #c8102e;
+    background: var(--orange);
     color: #fff;
     border: 0;
     border-radius: 8px;
-    padding: 14px 60px;
+    padding: 14px 64px;
     font-size: 26px;
     font-weight: 900;
     font-style: italic;
+    letter-spacing: 0.08em;
     cursor: pointer;
     font-family: inherit;
+    box-shadow: 0 6px 24px rgba(242, 107, 29, 0.35);
   }
   .soonrow {
     display: flex;
-    gap: 10px;
+    gap: 14px;
     flex-wrap: wrap;
   }
   .sooncard {
-    flex: 1 1 280px;
+    flex: 1 1 320px;
+    min-height: 230px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: center / cover no-repeat;
+    display: flex;
+  }
+  .shade {
+    flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    padding: 12px 14px;
-    border-radius: 8px;
-    border: 1px dashed rgba(255, 255, 255, 0.28);
-    background: rgba(255, 255, 255, 0.04);
-    opacity: 0.85;
+    justify-content: flex-end;
+    gap: 4px;
+    padding: 16px 18px;
+    background: linear-gradient(90deg, rgba(8, 18, 38, 0.92) 0%, rgba(8, 18, 38, 0.55) 55%, rgba(8, 18, 38, 0.1) 100%);
   }
   .sooncard b {
-    font-size: 19px;
+    font-size: 40px;
+    font-weight: 900;
+    font-style: italic;
+    line-height: 1;
+  }
+  .sooncard b i {
+    color: var(--orange);
   }
   .sooncard span {
     font-size: 14px;
-    opacity: 0.8;
+    opacity: 0.9;
+    max-width: 300px;
   }
   .sooncard em {
     align-self: flex-start;
-    margin-top: 4px;
+    margin-bottom: auto;
     font-style: normal;
     font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.15em;
+    font-weight: 900;
+    letter-spacing: 0.18em;
     text-transform: uppercase;
-    color: #111;
-    background: #ffd200;
-    border-radius: 3px;
-    padding: 2px 7px;
+    color: #fff;
+    background: var(--orange);
+    border-radius: 4px;
+    padding: 4px 10px;
   }
   .terrain {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    flex-wrap: wrap;
-    justify-content: center;
-    font-size: 13px;
-    opacity: 0.85;
-  }
-  .terrain input {
-    width: 300px;
-    padding: 5px 8px;
-    border-radius: 4px;
-    border: 1px solid #555;
-    background: #111;
-    color: #fff;
-  }
-  .terrain button {
-    padding: 5px 10px;
-    border-radius: 4px;
-    border: 1px solid #777;
-    background: #333;
-    color: #fff;
-    cursor: pointer;
+    margin: 0;
+    font-size: 12px;
+    opacity: 0.6;
   }
   .keys {
     font-size: 14px;
