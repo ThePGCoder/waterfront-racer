@@ -3,7 +3,7 @@
 // from the 1993 aerial (see geodata.js). World metres: x = east, z = south,
 // origin = Whairepo lagoon.
 import * as THREE from 'three';
-import { STREETS, WATER, AERIAL, AERIAL_BOUNDS } from './geodata.js';
+import { STREETS, WATER, AERIAL, AERIAL_BOUNDS, COVER88, WATER88 } from './geodata.js';
 
 export const TRACK_WIDTH = 11; // metres, kerb to kerb (one carriageway)
 export const SAMPLES = 2400;
@@ -139,21 +139,28 @@ export const LAYOUTS = {
     build(add) {
       jRun(add, 2350, 1350, -LANE, { 2350: 'Start / Finish' });
       add(J(1250, -LANE), 'Town Hall Corner');
-      cRun(add, 1650, 3080, CLANE, { 1980: 'Cable Street' });
-      add(C(3150, CLANE), 'Chaffers Street');
-      add(P(560, 3180));
-      add(P(680, 3182));
-      add(P(790, 3190), 'Herd Street');
-      add(P(830, 3260));
-      add(P(880, 3320), 'OPT Sweeper');
-      add(P(945, 3310));
-      add(P(985, 3240));
-      add(P(992, 3120), 'Loop Walk');
-      add(P(965, 2980));
-      add(P(945, 2860));
-      add(P(965, 2720));
-      add(P(995, 2580));
-      add(P(1010, 2450));
+      // east end re-plotted on the 26 Feb 1988 aerial (roads as they were for the Grand Prix years)
+      cRun(add, 1650, 2790, CLANE, { 1980: 'Cable Street' });
+      add(P(590, 2870));
+      add(P(640, 2908));
+      add(P(696, 2948));
+      add(P(713, 3000));
+      add(P(713, 3100));
+      add(P(714, 3190));
+      add(P(722, 3245), 'Chaffers Street');
+      add(P(765, 3300));
+      add(P(820, 3322), 'Herd Street');
+      add(P(875, 3322));
+      add(P(900, 3298), 'OPT Sweeper');
+      add(P(903, 3230));
+      add(P(902, 3120), 'Loop Walk');
+      add(P(900, 3000));
+      add(P(899, 2880));
+      add(P(898, 2760));
+      add(P(912, 2650));
+      add(P(940, 2560));
+      add(P(985, 2480));
+      add(P(1008, 2400));
       add(P(1018, 2320));
       add(P(1015, 2220), 'Nissan Mobil Chicane');
       add(P(1040, 2165));
@@ -406,9 +413,16 @@ export const NORTH_SHORE_X = 300; // north of the photo, land is west of this
 
 export function onLand(x, z) {
   const B = AERIAL_BOUNDS;
-  if (x < B.minX || z > B.maxZ) return true;
-  if (z < B.minZ) return x < NORTH_SHORE_X;
-  if (x > B.maxX) return pointInPoly(x, z, EAST_LAND);
-  for (const w of WATER) if (pointInPoly(x, z, w)) return false;
-  return true;
+  const in93 = x >= B.minX && x <= B.maxX && z >= B.minZ && z <= B.maxZ;
+  if (in93) {
+    for (const w of WATER) if (pointInPoly(x, z, w)) return false;
+    return true;
+  }
+  if (pointInPoly(x, z, COVER88)) {
+    for (const w of WATER88) if (pointInPoly(x, z, w)) return false;
+    return true;
+  }
+  if (x < B.minX || z > B.maxZ) return true; // west / south: city and hills
+  if (z < B.minZ) return x < NORTH_SHORE_X; // north: Thorndon shore
+  return pointInPoly(x, z, EAST_LAND);
 }

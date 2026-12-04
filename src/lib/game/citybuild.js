@@ -180,7 +180,9 @@ function obb(pts) {
  * keepClear(pts) → pts nudged off the circuit (the 1993 roof outlines lean a metre or two
  * towards the road because of camera perspective, and the street racing needs its footpath).
  */
-export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
+/** yAt(x, z): ground height there (buildings sit on the lowest corner of their footprint) */
+export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p, yAt = () => 0, nearTrack = () => true) {
+  const baseOf = (pts) => Math.min(...pts.map(([x, z]) => yAt(x, z)));
   const batches = { win: [], glass: [], shed: [], park: [] };
   const avoid = [];
   const byName = new Map();
@@ -198,6 +200,7 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
     if (b.until && year > b.until) continue;
     if (b.from && year < b.from) continue;
     const st = STYLES[b.style];
+    if (!nearTrack(b.pts ?? [[b.oct[0], b.oct[1]]])) continue; // only the buildings around this year's circuit
 
     if (b.oct) {
       const moved = keepClear([[b.oct[0], b.oct[1]]], b.oct[2]);
@@ -215,7 +218,7 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
         const top = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.94, b.h * 0.3, 8), roof);
         top.position.y = b.h * 0.85;
         g.add(base, top);
-        g.position.set(x, 0, z);
+        g.position.set(x, yAt(x, z), z);
         g.rotation.y = Math.PI / 8;
         add(g);
         byName.set(b.name, g);
@@ -230,7 +233,7 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
       const perFace = Math.max(1, Math.round(faceW / BAY_W));
       for (let i = 0; i < uvA.count; i++) uvA.setXY(i, uvA.getX(i) * 8 * perFace, uvA.getY(i) * floors);
       const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: windowTex(), color: st.wall, roughness: 0.8 }));
-      m.position.set(x, hh / 2, z);
+      m.position.set(x, hh / 2 + yAt(x, z), z);
       m.rotation.y = Math.PI / 8;
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.3, r + 0.3, 1.2, 8), new THREE.MeshStandardMaterial({ color: st.roof, roughness: 0.9 }));
       cap.position.y = hh / 2 + 0.6;
@@ -281,7 +284,7 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
         b.style === 'bondstore'
           ? mansardBuilding({ len: box.len, dep: box.dep, floors: Math.max(2, Math.round((b.h - 6.5) / 3.8)) })
           : bandedBrickBuilding({ len: box.len, dep: box.dep, floors: Math.max(2, Math.round(b.h / 3.6)) });
-      grp.position.set(box.cx, 0, box.cz);
+      grp.position.set(box.cx, baseOf(b.pts), box.cz);
       // choose which long side faces the street
       const [fx, fz] = faceToward(box.cx, box.cz);
       const nx = -Math.sin(box.ang);
@@ -293,7 +296,10 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p) {
       continue;
     }
 
-    batches[st.group].push(footprintGeometry(b.pts, b.h, st.wall, st.roof));
+    const fg = footprintGeometry(b.pts, b.h, st.wall, st.roof);
+    const y0 = baseOf(b.pts);
+    if (y0) fg.translate(0, y0, 0);
+    batches[st.group].push(fg);
     byName.set(b.name, { box, h: b.h });
   }
 

@@ -5,6 +5,7 @@
   import { Game } from '$lib/game/Game.js';
   import { MODELS, LIVERIES } from '$lib/game/car.js';
   import { loadCarModels, makeCar } from '$lib/game/carmodels.js';
+  import { loadTerrain } from '$lib/game/terrain.js';
   import { YEARS, WINNERS, LAYOUTS, layoutForYear } from '$lib/game/track.js';
 
   let canvas;
@@ -124,8 +125,24 @@
     if (preview) preview.shown = null; // swap the turntable to the real model
   });
 
+  // real hills: LiDAR for the CBD, Mapbox Terrain-DEM elsewhere if a public token is set
+  let mapboxToken = $state(typeof localStorage !== 'undefined' ? (localStorage.getItem('mapboxToken') ?? '') : '');
+  let terrainStatus = $state('');
+  const terrainText = (st) =>
+    `Terrain: ${st.lidar ? 'LINZ LiDAR (CBD)' : 'no LiDAR'} · Mapbox hills: ${st.mapbox === 'ok' ? `on (${st.tiles} tiles)` : st.mapbox}`;
+  function saveToken() {
+    try {
+      localStorage.setItem('mapboxToken', mapboxToken.trim());
+    } catch {
+      /* private mode */
+    }
+    loadTerrain({ mapboxToken: mapboxToken.trim() }).then((t) => (terrainStatus = terrainText(t.status)));
+  }
+  loadTerrain({ mapboxToken: mapboxToken.trim() }).then((t) => (terrainStatus = terrainText(t.status)));
+
   async function startRace() {
     await carsPromise;
+    const terrain = await loadTerrain({ mapboxToken: mapboxToken.trim() });
     stopPreview();
     inMenu = false;
     hud = null;
@@ -133,7 +150,7 @@
     game = new Game(canvas, (h) => {
       hud = h;
       drawMap(h.map);
-    }, { year, model });
+    }, { year, model, terrain });
     outline = game.outline();
     setupMap(outline);
     window.__game = game;
@@ -246,6 +263,28 @@
     </section>
 
     <button class="go" onclick={startRace}>{carsLoaded ? 'RACE ▶' : 'LOADING CARS…'}</button>
+
+    <section class="soon">
+      <h3>More Wellington events</h3>
+      <div class="soonrow">
+        <div class="sooncard">
+          <b>Mt Vic Hill Climb</b>
+          <span>Up Alexandra Road to the lookout — against the clock</span>
+          <em>Coming soon</em>
+        </div>
+        <div class="sooncard">
+          <b>Port Road</b>
+          <span>Waterloo Quay and Aotea Quay, through the port gates</span>
+          <em>Coming soon</em>
+        </div>
+      </div>
+    </section>
+
+    <div class="terrain">
+      <span>{terrainStatus || 'Loading terrain…'}</span>
+      <input placeholder="Mapbox public token (pk…) for real hills" bind:value={mapboxToken} />
+      <button onclick={saveToken}>Use token</button>
+    </div>
     <p class="keys">
       <kbd>W</kbd>/<kbd>↑</kbd> throttle · <kbd>S</kbd>/<kbd>↓</kbd> brake · <kbd>A</kbd><kbd>D</kbd> steer ·
       <kbd>Space</kbd> handbrake · <kbd>C</kbd> camera · <kbd>R</kbd> reset · <kbd>M</kbd> mute · <kbd>O</kbd> shading · <kbd>P</kbd> 1993 photo · <kbd>F</kbd> free camera (WASD, Q/E, Shift, drag, wheel = speed) ·<kbd>Esc</kbd> menu<br />
@@ -535,6 +574,67 @@
     font-style: italic;
     cursor: pointer;
     font-family: inherit;
+  }
+  .soonrow {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .sooncard {
+    flex: 1 1 280px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    border: 1px dashed rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.04);
+    opacity: 0.85;
+  }
+  .sooncard b {
+    font-size: 19px;
+  }
+  .sooncard span {
+    font-size: 14px;
+    opacity: 0.8;
+  }
+  .sooncard em {
+    align-self: flex-start;
+    margin-top: 4px;
+    font-style: normal;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: #111;
+    background: #ffd200;
+    border-radius: 3px;
+    padding: 2px 7px;
+  }
+  .terrain {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    font-size: 13px;
+    opacity: 0.85;
+  }
+  .terrain input {
+    width: 300px;
+    padding: 5px 8px;
+    border-radius: 4px;
+    border: 1px solid #555;
+    background: #111;
+    color: #fff;
+  }
+  .terrain button {
+    padding: 5px 10px;
+    border-radius: 4px;
+    border: 1px solid #777;
+    background: #333;
+    color: #fff;
+    cursor: pointer;
   }
   .keys {
     font-size: 14px;

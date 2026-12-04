@@ -19,7 +19,7 @@ const GRID_SLOT = (k) => ({ dist: -10 - k * 8, off: k % 2 ? 3 : -3 });
 const PLAYER_SLOT = 3;
 
 export class Game {
-  constructor(canvas, onHud, { year = 1990, model = 'm3' } = {}) {
+  constructor(canvas, onHud, { year = 1990, model = 'm3', terrain = null } = {}) {
     this.canvas = canvas;
     this.onHud = onHud;
     this.year = year;
@@ -61,7 +61,7 @@ export class Game {
     scene.add(sun, sun.target);
     this.sunOffset = new THREE.Vector3(-160, 260, 120);
 
-    const world = buildScenery(scene, this.T, year);
+    const world = buildScenery(scene, this.T, year, terrain);
     this.gantryLights = world.gantryLights;
     this.world = world;
     this.water = world.water;
@@ -455,7 +455,7 @@ export class Game {
     if (k.has('q') || k.has('pagedown')) v.y -= 1;
     const boost = k.has('shift') ? 4 : 1;
     if (v.lengthSq() > 0) F.pos.addScaledVector(v.normalize(), F.speed * boost * dt);
-    F.pos.y = Math.max(0.8, Math.min(2500, F.pos.y));
+    F.pos.y = Math.max(this.world.groundY(F.pos.x, F.pos.z) + 0.8, Math.min(2500, F.pos.y));
     const cam = this.camera;
     cam.position.copy(F.pos);
     cam.lookAt(F.pos.clone().add(fwd));

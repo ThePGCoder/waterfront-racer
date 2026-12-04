@@ -3,11 +3,11 @@
 // 1990s waterfront landmarks, trees, hills, start gantry.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { TRACK_WIDTH as W, SAMPLES, J, LANE, onLand, pointInPoly, EAST_LAND, NORTH_SHORE_X } from './track.js';
-import { AERIAL, AERIAL_BOUNDS, WATER, BUILDINGS } from './geodata.js';
+import { TRACK_WIDTH as W, SAMPLES, J, LANE, onLand, pointInPoly } from './track.js';
+import { AERIAL, AERIAL_BOUNDS, WATER, BUILDINGS, AERIAL88, COVER88 } from './geodata.js';
+import { TERRAIN_EXTENT } from './terrain.js';
 import { buildTracedCity } from './citybuild.js';
 import { buildCrowd } from './crowd.js';
-import { hipGeometry } from './heritage.js';
 import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, pohutukawaGeometry, cabbageTreeGeometry, makeSky } from './nature.js';
 
 const S = AERIAL.metresPerPx;
@@ -197,7 +197,7 @@ const bannerTex = (text, bg, fg) =>
 // ---------- building geometry (merged, UV-scaled boxes) ----------------------
 
 // ---------- main builder ----------------------------------------------------
-export function buildScenery(scene, T, year = 1996) {
+export function buildScenery(scene, T, year = 1996, terrain = null) {
   rand = rng(1996);
   const out = { gantryLights: [] };
   const Y = {
@@ -210,11 +210,23 @@ export function buildScenery(scene, T, year = 1996) {
     arena: year >= 1995
   };
 
+  // Ground height (game y) from the real terrain: 0 at the waterfront (≈2.5 m above sea level),
+  // held flat for 40 m either side of the circuit and eased into the true slope beyond 120 m.
+  const BASE = 2.5;
+  const groundY = (x, z) => {
+    const e = terrain?.elevation(x, z);
+    if (e == null) return 0;
+    const h = Math.max(0, e - BASE);
+    if (h === 0) return 0;
+    const d = T.distTo(x, z);
+    const f = Math.min(1, Math.max(0, (d - 40) / 80));
+    return h * f * f * (3 - 2 * f);
+  };
+  out.groundY = groundY;
+
   // --- sky, harbour, the 1993 aerial as ground, land beyond the photo ------
   out.sky = makeSky(scene);
   out.water = makeWater(scene, new THREE.Vector3(-160, 260, 120));
-  const layer = (color, n) =>
-    new THREE.MeshStandardMaterial({ color, roughness: 1, polygonOffset: n > 0, polygonOffsetFactor: -n, polygonOffsetUnits: -n * 4 });
   const photo = {}; // the aerial texture + world→photo UV, reused for the raised park deck
   {
     const B = AERIAL_BOUNDS;
@@ -227,48 +239,99 @@ export function buildScenery(scene, T, year = 1996) {
     const uvOf = (x, z) => [(-z / S + AERIAL.u0) / AERIAL.width, 1 - (x / S + AERIAL.v0) / AERIAL.height];
     photo.map = map;
     photo.uvOf = uvOf;
-    const c = [
-      [B.minX, B.minZ],
-      [B.maxX, B.minZ],
-      [B.maxX, B.maxZ],
-      [B.minX, B.maxZ]
-    ];
-    const pos = [];
-    const uv = [];
-    for (const k of [0, 3, 2, 0, 2, 1]) {
-      pos.push(c[k][0], -0.05, c[k][1]);
-      uv.push(...uvOf(c[k][0], c[k][1]));
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.computeVertexNormals();
-    if (g.attributes.normal.getY(0) < 0) {
-      g.index = null;
-      const p = g.attributes.position.array;
-      for (let i = 0; i < p.length; i += 9) for (let k = 0; k < 3; k++) [p[i + 3 + k], p[i + 6 + k]] = [p[i + 6 + k], p[i + 3 + k]];
-      const u = g.attributes.uv.array;
-      for (let i = 0; i < u.length; i += 6) for (let k = 0; k < 2; k++) [u[i + 2 + k], u[i + 4 + k]] = [u[i + 4 + k], u[i + 2 + k]];
+    // ground draped over the real terrain (flat along the circuit, rising into the hills)
+    const sheet = (minX, maxX, minZ, maxZ, step, uvAt, mat, lift = 0) => {
+      const nx = Math.ceil((maxX - minX) / step) + 1;
+      const nz = Math.ceil((maxZ - minZ) / step) + 1;
+      const pos = new Float32Array(nx * nz * 3);
+      const uv = uvAt ? new Float32Array(nx * nz * 2) : null;
+      for (let j = 0; j < nz; j++)
+        for (let i = 0; i < nx; i++) {
+          const x = Math.min(maxX, minX + i * step);
+          const z = Math.min(maxZ, minZ + j * step);
+          const k = j * nx + i;
+          pos.set([x, groundY(x, z) + lift, z], k * 3);
+          if (uv) uv.set(uvAt(x, z), k * 2);
+        }
+      const idx = [];
+      for (let j = 0; j < nz - 1; j++)
+        for (let i = 0; i < nx - 1; i++) {
+          const a = j * nx + i;
+          idx.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1);
+        }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      if (uv) g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      g.setIndex(idx);
       g.computeVertexNormals();
-    }
-    const ground = new THREE.Mesh(
-      g,
-      new THREE.MeshStandardMaterial({ map, alphaMap: mask, alphaTest: 0.5, roughness: 1, color: '#e4e2dc' })
+      const m = new THREE.Mesh(g, mat);
+      m.receiveShadow = true;
+      scene.add(m);
+      return m;
+    };
+    const ground = sheet(
+      B.minX, B.maxX, B.minZ, B.maxZ, 5, uvOf,
+      new THREE.MeshStandardMaterial({ map, alphaMap: mask, alphaTest: 0.5, roughness: 1, color: '#e4e2dc' }),
+      -0.05
     );
-    ground.receiveShadow = true;
-    scene.add(ground);
     photo.mats = [ground.material];
 
-    // land outside the photo (neutral urban ground)
-    const outer = layer('#a29d92', 0);
-    const R = 6000;
-    for (const poly of [
-      [[-R, -R], [B.minX, -R], [B.minX, R], [-R, R]], // west
-      [[B.minX, B.maxZ], [R, B.maxZ], [R, R], [B.minX, R]], // south
-      [[B.minX, -R], [NORTH_SHORE_X, -R], [NORTH_SHORE_X, B.minZ], [B.minX, B.minZ]], // north
-      EAST_LAND.map(([x, z]) => [x, Math.min(z, B.maxZ)]) // east (Te Papa / Clyde Quay)
-    ])
-      scene.add(flatShape(poly, -0.07, outer));
+    // the 1988 frame: Te Aro, Chaffers St, Herd St, Clyde Quay and the OPT, beyond the 1993 photo
+    {
+      const A8 = AERIAL88;
+      const map88 = loader.load('/aerial/wellington-1988.jpg');
+      map88.colorSpace = THREE.SRGBColorSpace;
+      map88.anisotropy = 8;
+      const mask88 = loader.load('/aerial/wellington-1988-landmask.png');
+      const w88 = A8.umax - A8.umin;
+      const h88 = A8.vmax - A8.vmin;
+      const uv88 = (x, z) => [(-z / S + AERIAL.u0 - A8.umin) / w88, 1 - (x / S + AERIAL.v0 - A8.vmin) / h88];
+      const xs = COVER88.map((p) => p[0]);
+      const zs = COVER88.map((p) => p[1]);
+      const g88 = sheet(
+        Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs), 5, uv88,
+        new THREE.MeshStandardMaterial({ map: map88, alphaMap: mask88, alphaTest: 0.5, roughness: 1, color: '#e8e6e0' }),
+        -0.07
+      );
+      photo.mats.push(g88.material);
+      photo.alt = [{ mat: g88.material, map: map88 }];
+    }
+
+    // everything beyond the photos: real terrain, coloured by height (no imagery)
+    {
+      const E = TERRAIN_EXTENT;
+      const step = 30;
+      const outer = sheet(E.minX, E.maxX, E.minZ, E.maxZ, step, null,
+        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), -0.3);
+      const p = outer.geometry.attributes.position;
+      const col = new Float32Array(p.count * 3);
+      const urban = new THREE.Color('#a8a296');
+      const bush = new THREE.Color('#4f6a3b');
+      const scrub = new THREE.Color('#6f7f4a');
+      const c = new THREE.Color();
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i);
+        const z = p.getZ(i);
+        const e = terrain?.elevation(x, z);
+        const underPhoto = (x > B.minX + 15 && x < B.maxX - 15 && z > B.minZ + 15 && z < B.maxZ - 15) || pointInPoly(x, z, COVER88);
+        if (underPhoto) {
+          p.setY(i, -4); // the photos carry the ground here
+          col.set([urban.r, urban.g, urban.b], i * 3);
+          continue;
+        }
+        if (e == null || e < 0.6 || !onLand(x, z)) {
+          // sea (or no data): sink it under the harbour surface
+          if (e == null ? !onLand(x, z) : e < 0.6) p.setY(i, -4);
+          c.copy(urban);
+        } else {
+          const t = Math.min(1, Math.max(0, (e - 25) / 90));
+          c.copy(urban).lerp(e > 120 ? scrub : bush, t);
+        }
+        col.set([c.r, c.g, c.b], i * 3);
+      }
+      outer.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      outer.geometry.computeVertexNormals();
+    }
 
     // rock armour where the photo shows a rocky seawall (Frank Kitts, the Te Papa reclamation)
     const boxes = [
@@ -647,7 +710,10 @@ export function buildScenery(scene, T, year = 1996) {
       return polyArea(poly) >= 0.35 * a0 ? poly : null;
     };
     clearOrNull.nudge = keepClear;
-    const city = buildTracedCity(scene, year, face, clearOrNull);
+    // buildings whose nearest corner is within 130 m of this year's circuit
+    const trackPts = T.samples.filter((_, i) => i % 6 === 0);
+    const nearTrack = (pts) => pts.some(([x, z]) => trackPts.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < 130 * 130));
+    const city = buildTracedCity(scene, year, face, clearOrNull, groundY, nearTrack);
     avoid.push(...city.avoid);
 
     // BP House: the green-and-gold BP shield on the roof, facing the harbour and the circuit
@@ -931,33 +997,7 @@ export function buildScenery(scene, T, year = 1996) {
     avoid.push({ x: cx, z: cz, r: Math.max(sx, sz) / 2 + 10, special: true });
   }
 
-  // Overseas Passenger Terminal on Clyde Quay Wharf (beyond the photo)
-  addMesh(new THREE.BoxGeometry(28, 12, 150), lmMat('#e6e6e0'), 611, 6, 120);
-  addMesh(new THREE.ConeGeometry(15, 12, 4), lmMat('#7a6d62'), 611, 18, 120, Math.PI / 4);
-  avoid.push({ x: 611, z: 120, r: 80, special: true });
-
-  // Parliament grounds at the north end: the Beehive and the Old Government Buildings
-  {
-    const [bx, bz] = PX(4835, 1100);
-    const r = 85 * S;
-    const ring = lmMat('#d9d4c8');
-    for (let k = 0; k < 10; k++) {
-      const rr = r * (1 - k * 0.035);
-      addMesh(new THREE.CylinderGeometry(rr, rr, 3.6, 32), k % 2 ? ring : lmMat('#7e8a90', 0.4, 0.3), bx, 1.8 + k * 3.6, bz);
-    }
-    addMesh(new THREE.CylinderGeometry(r * 0.55, r * 0.64, 6, 32), lmMat('#8e7c63'), bx, 39, bz);
-    avoid.push({ x: bx, z: bz, r: r + 10, special: true });
-    // Old Government Buildings: the big red-roofed timber building across Lambton Quay (traced from the photo)
-    const ogb = [PX(4315, 1366), PX(4432, 1286), PX(4586, 1496), PX(4469, 1570)];
-    const ox = ogb.reduce((a, p) => a + p[0], 0) / 4;
-    const oz = ogb.reduce((a, p) => a + p[1], 0) / 4;
-    const oLen = Math.hypot(ogb[2][0] - ogb[1][0], ogb[2][1] - ogb[1][1]);
-    const oDep = Math.hypot(ogb[1][0] - ogb[0][0], ogb[1][1] - ogb[0][1]);
-    const oAng = Math.atan2(ogb[2][1] - ogb[1][1], ogb[2][0] - ogb[1][0]);
-    addMesh(new THREE.BoxGeometry(oLen, 14, oDep), lmMat('#e3d9c2'), ox, 7, oz, -oAng);
-    addMesh(hipGeometry(oLen + 1, oDep + 1, 6, (oDep + 1) * 0.45), lmMat('#a14f3f'), ox, 14, oz, -oAng);
-    avoid.push({ x: ox, z: oz, r: Math.max(oLen, oDep) / 2 + 5, special: true });
-  }
+  // (the Overseas Passenger Terminal is now traced from the 1988 photo, in geodata BUILDINGS)
 
   // (no invented buildings: only what is traced from the 1993 photo, plus the dated landmarks above)
 
@@ -1028,38 +1068,6 @@ export function buildScenery(scene, T, year = 1996) {
 
   // --- spectators ------------------------------------------------------------
   out.crowd = buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid });
-
-  // --- hills around the harbour -------------------------------------------
-  {
-    const hillMat = new THREE.MeshStandardMaterial({ color: '#56703f', flatShading: true, roughness: 1 });
-    const hill = (x, z, r, h, seg = 10) => {
-      const g = new THREE.ConeGeometry(r, h, seg, 4);
-      const p = g.attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        if (p.getY(i) > -h / 2 + 0.1 && p.getY(i) < h / 2 - 0.1) {
-          p.setX(i, p.getX(i) * (0.85 + rand() * 0.3));
-          p.setZ(i, p.getZ(i) * (0.85 + rand() * 0.3));
-          p.setY(i, p.getY(i) + (rand() - 0.5) * h * 0.08);
-        }
-      }
-      g.computeVertexNormals();
-      const m = new THREE.Mesh(g, hillMat);
-      m.position.set(x, h / 2 - 2, z);
-      m.scale.y = 0.7;
-      scene.add(m);
-    };
-    hill(1150, 1000, 520, 196); // Mt Victoria (SE of the waterfront)
-    hill(1700, 1700, 700, 240);
-    hill(-1350, -250, 750, 260); // Kelburn (behind the CBD)
-    hill(-1100, 1400, 650, 220); // Brooklyn / Aro Valley
-    hill(-1200, -1500, 700, 280); // Tinakori / Wadestown
-    hill(200, 2100, 900, 300);
-    // across the harbour: Hutt hills to the north-east, Miramar to the east
-    hill(4200, -4200, 1800, 420, 14);
-    hill(1200, -6200, 2000, 450, 14);
-    hill(-2600, -3600, 1600, 400, 12);
-    hill(3600, 1200, 1200, 200, 12);
-  }
 
   out.sceneryEnd = scene.children.length;
   return out;
