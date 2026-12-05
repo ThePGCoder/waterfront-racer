@@ -1,0 +1,62 @@
+<script>
+  import { onMount } from 'svelte';
+  import { createHillclimb } from '$lib/game/hillclimb.js';
+  let canvas;
+  let scene;
+  let status=$state('Loading elevation tiles and cars…');
+  let hud=$state({speed:0,elapsed:0,progress:0,finished:false,length:0,trees:0,source:'loading'});
+  let trees=$state(true),wire=$state(false),markers=$state(true);
+  let error=$state('');
+  onMount(()=>{
+    let cancelled=false;
+    createHillclimb(canvas,(h)=>hud=h,{trees}).then(result=>{
+      if(cancelled){result.dispose();return;}
+      scene=result;status='Experimental road and 3D terrain ready';
+    }).catch(e=>{error=e?.message||String(e);status='Unable to load hillclimb';});
+    return ()=>{cancelled=true;scene?.dispose();};
+  });
+  const clock=(n)=>{const m=Math.floor(n/60);return m+':'+(n%60).toFixed(2).padStart(5,'0');};
+</script>
+<svelte:head>
+  <title>Alexandra Road Hillclimb | Waterfront Racer – development preview</title>
+  <meta name="robots" content="noindex, nofollow"/>
+</svelte:head>
+<div class="hill">
+  <canvas bind:this={canvas}></canvas>
+  <header>
+    <a href="/">← Waterfront Racer</a>
+    <div><strong>ALEXANDRA ROAD</strong><small>HILLCLIMB · DEVELOPMENT PREVIEW</small></div>
+    <button onclick={()=>scene?.reset()}>Restart</button>
+  </header>
+  <aside class="hud">
+    <div class="speed">{hud.speed}<small>km/h</small></div>
+    <p>Time <b>{clock(hud.elapsed)}</b></p>
+    <p>Course <b>{hud.progress.toFixed(0)}%</b></p>
+    {#if hud.finished}<h3>FINISH · {clock(hud.elapsed)}</h3>{/if}
+  </aside>
+  <section class="panel">
+    <strong>Hillclimb development tools</strong>
+    <p class="status">{status}</p>
+    {#if error}<p class="error">{error}</p>{/if}
+    <label><input type="checkbox" bind:checked={trees} onchange={()=>scene?.setTrees(trees)}/> Preview trees</label>
+    <label><input type="checkbox" bind:checked={wire} onchange={()=>scene?.setWireframe(wire)}/> Terrain wireframe</label>
+    <label><input type="checkbox" bind:checked={markers} onchange={()=>scene?.setMarkers(markers)}/> Provisional timing markers</label>
+    <p>Elevation: {hud.source||'loading'} · {hud.trees||0} preview trees</p>
+    <p>W / ↑ accelerate · S / ↓ brake · A,D steer assist · C overhead · R reset</p>
+    <p class="warning"><b>Not yet surveyed:</b> this is a provisional guide route, NOT the verified Alexandra Road centreline. Start/finish are placeholders. Retrolens mosaic and photo-derived trees are not yet installed.</p>
+    <p class="credits">Historical images: Retrolens / LINZ, CC BY 3.0 (pending alignment). Existing terrain source reused from Waterfront Racer.</p>
+  </section>
+</div>
+<style>
+:global(body){margin:0;background:#101718;color:#fff;font-family:system-ui,Arial,sans-serif}
+.hill{position:fixed;inset:0;overflow:hidden;background:#121c22}
+canvas{display:block;width:100%;height:100%}
+header{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 20px;background:linear-gradient(#091015e8,#09101500)}
+header a{color:#fff;text-decoration:none;font-size:13px}header strong{font-weight:900;letter-spacing:2px}header small{display:block;text-align:center;font-size:9px;letter-spacing:2px;color:#eac366}
+button{border:1px solid #eac366;background:#252a28;color:#fff;border-radius:6px;padding:9px 14px;cursor:pointer}
+.hud{position:absolute;top:80px;left:20px;background:#101920cf;border:1px solid #6a7b7d;padding:14px 20px;border-radius:10px}
+.speed{font-weight:900;font-size:56px;line-height:1}.speed small{font-size:14px;margin-left:6px;color:#eac366}.hud p{margin:7px 0 0;font-size:13px}.hud b{float:right;margin-left:25px}.hud h3{color:#eac366}
+.panel{position:absolute;right:16px;bottom:20px;width:285px;max-width:calc(100vw - 40px);padding:17px;border:1px solid #6a7b7d;background:#101920ec;border-radius:12px;font-size:12px;line-height:1.5}
+.panel strong{font-size:15px}.panel label{display:block;margin:9px 0}.panel input{accent-color:#eac366}.status{color:#a5e7b0}.warning{color:#f5d38d}.error{color:#ffa3a3}.credits{opacity:.65}
+@media(max-width:650px){header{padding:10px}header a{font-size:10px}header strong{font-size:12px}header button{padding:7px}.hud{left:10px;top:65px;padding:8px 12px}.speed{font-size:32px}.panel{right:10px;bottom:10px;width:220px;padding:11px;font-size:10px}}
+</style>
