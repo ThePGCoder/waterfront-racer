@@ -96,11 +96,19 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   const localTexture=localImagery===imagery?satelliteTexture:new THREE.CanvasTexture(localImagery.canvas);
   if(localTexture){localTexture.colorSpace=THREE.SRGBColorSpace;satelliteTexture.colorSpace=THREE.SRGBColorSpace;geom.setAttribute('uv',new THREE.Float32BufferAttribute(satelliteUV,2));terrainMesh.material.map=localTexture;terrainMesh.material.color.set('#ffffff');}
   // Broad city context using the existing satellite and DEM loader.
-  const cityGeo=new THREE.PlaneGeometry(12000,12000,180,180);cityGeo.rotateX(-Math.PI/2);
+  const cityGeo=new THREE.PlaneGeometry(12000,12000,240,240);cityGeo.rotateX(-Math.PI/2);
   const cp=cityGeo.attributes.position,cu=[];
   for(let i=0;i<cp.count;i++){const x=cp.getX(i)+midpoint.x,z=cp.getZ(i)+midpoint.z;cp.setXYZ(i,x,(terrain.farElevation(x,z)??0)-2,z);cu.push(...(imagery?.uvOf(x,z)||[0,0]));}
+  const ci=cityGeo.index.array, kept=[];for(let i=0;i<ci.length;i+=3){const ids=[ci[i],ci[i+1],ci[i+2]];if(ids.every(j=>Math.abs(cp.getX(j)-midpoint.x)<bound&&Math.abs(cp.getZ(j)-midpoint.z)<bound))continue;kept.push(...ids);}cityGeo.setIndex(kept);
   cityGeo.setAttribute('uv',new THREE.Float32BufferAttribute(cu,2));cityGeo.computeVertexNormals();
-  const city=new THREE.Mesh(cityGeo,new THREE.MeshStandardMaterial({map:satelliteTexture,color:satelliteTexture?'#ffffff':'#667b65',roughness:1}));scene.add(city);
+  const city=new THREE.Mesh(cityGeo,new THREE.MeshBasicMaterial({map:satelliteTexture,color:satelliteTexture?'#ffffff':'#667b65'}));scene.add(city);
+  const detail=terrain.imagery?.near;
+  const detailGeo=cityGeo.clone(),dp=detailGeo.attributes.position,du=[];
+  for(let i=0;i<dp.count;i++)du.push(...(detail?.uvOf(dp.getX(i),dp.getZ(i))||[0,0]));
+  detailGeo.setAttribute('uv',new THREE.Float32BufferAttribute(du,2));
+  const detailMat=new THREE.MeshBasicMaterial({map:localTexture,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
+  detailMat.onBeforeCompile=s=>{s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>','#include <map_fragment>\n if(vMapUv.x<0.0 || vMapUv.x>1.0 || vMapUv.y<0.0 || vMapUv.y>1.0) discard;');};
+  const cityDetail=new THREE.Mesh(detailGeo,detailMat);cityDetail.visible=!!detail;scene.add(cityDetail);
   let historical=null;
   if(opts.historicalUrl)setHistorical(opts.historicalUrl);
   function setHistorical(file){
@@ -250,16 +258,17 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   function resize(){const w=canvas.clientWidth||800,h=canvas.clientHeight||600;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
   const observer=new ResizeObserver(resize);observer.observe(canvas);resize();
   raf=requestAnimationFrame(animate);
+  let satelliteOn=true;
   return {
     reset,
     setHistorical,
-    setLandscape(v){city.visible=v;},
-    setSatellite(v){for(const mesh of [city,terrainMesh]){mesh.material.map=v?(mesh===terrainMesh?localTexture:satelliteTexture):null;mesh.material.color.set(v&&satelliteTexture?'#ffffff':'#667b65');mesh.material.needsUpdate=true;}},
+    setLandscape(v){city.visible=v;cityDetail.visible=v&&!!detail&&satelliteOn;},
+    setSatellite(v){satelliteOn=v;cityDetail.visible=v&&city.visible&&!!detail;for(const mesh of [city,terrainMesh]){mesh.material.map=v?(mesh===terrainMesh?localTexture:satelliteTexture):null;mesh.material.color.set(v&&satelliteTexture?'#ffffff':'#667b65');mesh.material.needsUpdate=true;}},
     setHistoricalVisible(v){if(historical)historical.visible=v;},
     setRoad(v){road.visible=v;},
     setTrees(v){trees.visible=v;stems.visible=v;},
     setWireframe(v){terrainMesh.material.wireframe=v;terrainMesh.material.needsUpdate=true;},
     setMarkers(v){marker1.visible=v;marker2.visible=v;startLine.visible=v;finishLine.visible=v;},
-    dispose(){canvas.removeEventListener('wheel',wheel);canvas.removeEventListener('pointerdown',pointerDown);canvas.removeEventListener('pointermove',pointerMove);canvas.removeEventListener('pointerup',pointerUp);canvas.removeEventListener('pointercancel',pointerUp);audio?.close();disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();satelliteTexture?.dispose();if(localTexture!==satelliteTexture)localTexture?.dispose();cityGeo.dispose();for(const obj of [geom,roadGeo,markingGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
+    dispose(){canvas.removeEventListener('wheel',wheel);canvas.removeEventListener('pointerdown',pointerDown);canvas.removeEventListener('pointermove',pointerMove);canvas.removeEventListener('pointerup',pointerUp);canvas.removeEventListener('pointercancel',pointerUp);audio?.close();disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();satelliteTexture?.dispose();if(localTexture!==satelliteTexture)localTexture?.dispose();cityGeo.dispose();detailGeo.dispose();for(const obj of [geom,roadGeo,markingGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
   };
 }
