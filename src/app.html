@@ -1,14 +1,81 @@
 <!-- src/app.html  [codebase: waterfront-racer] -->
 <!doctype html>
-<html lang="en">
+<html lang="en-NZ">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Waterfront 500 — Wellington '96</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Waterfront 500 · Wellington Street Races, a free browser racing game</title>
+    <meta
+      name="description"
+      content="Race the Wellington 500 street circuit on Jervois Quay as it was from 1985 to 1996. A free 3D touring car racing game in your browser, built on real aerial photos and terrain of Wellington's waterfront. Pit stops, weather, damage and an all-time leaderboard."
+    />
+    <meta name="keywords" content="Wellington 500, Wellington street race, Jervois Quay, Wellington waterfront, touring car game, browser racing game, Group A, New Zealand motorsport" />
+    <meta name="author" content="thePGCoder" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="theme-color" content="#0b1424" />
+    <link rel="canonical" href="%sveltekit.env.PUBLIC_SITE_URL%/" />
+
+    <!-- share previews (Facebook, Messenger, LinkedIn, iMessage, Slack, Discord) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Wellington Street Races" />
+    <meta property="og:title" content="Waterfront 500 · race Wellington's Jervois Quay street circuit" />
+    <meta property="og:description" content="The 1985–1996 Wellington 500 street circuit, rebuilt from real aerial photos. Free 3D touring car racing in your browser." />
+    <meta property="og:url" content="%sveltekit.env.PUBLIC_SITE_URL%/" />
+    <meta property="og:image" content="%sveltekit.env.PUBLIC_SITE_URL%/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Wellington Street Races: cars racing on the Wellington waterfront" />
+    <meta property="og:locale" content="en_NZ" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Waterfront 500 · Wellington Street Races" />
+    <meta name="twitter:description" content="Race the 1985–1996 Jervois Quay street circuit in your browser." />
+    <meta name="twitter:image" content="%sveltekit.env.PUBLIC_SITE_URL%/og.jpg" />
+
+    <!-- icons and install -->
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Waterfront 500" />
+
+    <!-- structured data: tells search engines this page is a free browser game -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "Waterfront 500 · Wellington Street Races",
+        "description": "A free 3D browser racing game on the Wellington 500 street circuit (Jervois Quay, Wellington, New Zealand) as raced from 1985 to 1996, built from real aerial photos and terrain.",
+        "genre": ["Racing", "Simulation"],
+        "gamePlatform": ["Web browser", "Desktop", "Mobile"],
+        "applicationCategory": "Game",
+        "operatingSystem": "Any (web browser)",
+        "inLanguage": "en-NZ",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "NZD" },
+        "author": { "@type": "Organization", "name": "thePGCoder", "url": "https://thepgcoder.co.nz" },
+        "image": "%sveltekit.env.PUBLIC_SITE_URL%/og.jpg",
+        "url": "%sveltekit.env.PUBLIC_SITE_URL%/",
+        "contentLocation": { "@type": "Place", "name": "Jervois Quay, Wellington, New Zealand" }
+      }
+    </script>
     %sveltekit.head%
   </head>
-  <body data-sveltekit-preload-data="hover" style="margin:0;background:#000;overflow:hidden">
+  <body data-sveltekit-preload-data="hover" style="margin:0;background:#0b1424;overflow:hidden">
+    <!-- readable description for search engines and anyone without JavaScript -->
+    <noscript>
+      <main style="color:#fff;font-family:Arial,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;overflow:auto">
+        <h1>Waterfront 500 · Wellington Street Races</h1>
+        <p>A free 3D racing game on the Wellington 500 street circuit along Jervois Quay, Wellington, New Zealand, as it was raced from 1985 to 1996.</p>
+        <h2>Features</h2>
+        <ul>
+          <li>Three circuits: the original 1985–86 layout, the 1987–92 Grand Prix circuit and the revised 1993–96 circuit</li>
+          <li>Built from real 1988 and 1993 aerial photos and LiDAR terrain of the Wellington waterfront</li>
+          <li>Group A-style touring cars, pit stops, fuel, tyre wear, damage and race-day weather</li>
+          <li>All-time leaderboard, phone and tablet touch controls</li>
+        </ul>
+        <p>Turn on JavaScript to play.</p>
+      </main>
+    </noscript>
     <div style="display: contents">%sveltekit.body%</div>
   </body>
 </html>
