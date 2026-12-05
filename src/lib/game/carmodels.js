@@ -102,8 +102,54 @@ function splitTris(geo, keyOf) {
   return res;
 }
 
-// badge / emblem / model-script parts in the source models: left off so no maker's logo shows
+// badge / emblem / model-script parts in the source models: kept as shapes, but painted the car's
+// body colour (makeCar) so they read as part of the paintwork, not as a maker's logo
 const BADGE = /emblem|^logo\d*$|^badge$/i;
+
+// makers' logos printed into texture images: painted over with the colour around them.
+// [centre x, centre y, radius x, radius y] as fractions of the image (y down), per model and material.
+const TEX_PATCHES = {
+  sierra: {
+    nodmg: [[0.262, 0.832, 0.085, 0.045]], // grille oval
+    material: [[0.663, 0.4, 0.21, 0.12]], // wheel centre caps
+    interior: [[0.639, 0.611, 0.05, 0.028]] // steering wheel / dash oval
+  }
+};
+function patchTexture(tex, patches) {
+  const img = tex?.image;
+  if (!img || tex.userData.patched) return;
+  const w = img.width;
+  const h = img.height;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0);
+  for (const [cx, cy, rx, ry] of patches) {
+    // average colour of a ring just outside the logo
+    const px = g.getImageData(0, 0, w, h).data;
+    let r = 0, gg = 0, b = 0, n = 0;
+    for (let k = 0; k < 48; k++) {
+      const a = (k / 48) * Math.PI * 2;
+      const x = Math.round((cx + Math.cos(a) * rx * 1.25) * w);
+      const y = Math.round((cy + Math.sin(a) * ry * 1.35) * h);
+      if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      const i = (y * w + x) * 4;
+      r += px[i];
+      gg += px[i + 1];
+      b += px[i + 2];
+      n++;
+    }
+    if (!n) continue;
+    g.fillStyle = `rgb(${Math.round(r / n)},${Math.round(gg / n)},${Math.round(b / n)})`;
+    g.beginPath();
+    g.ellipse(cx * w, cy * h, rx * w, ry * h, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+  tex.image = c;
+  tex.userData.patched = true;
+  tex.needsUpdate = true;
+}
 
 function prepare(id, src, scene) {
   scene.updateMatrixWorld(true);
@@ -111,6 +157,10 @@ function prepare(id, src, scene) {
   scene.traverse((o) => {
     if (o.isMesh) meshes.push(o);
   });
+  const patches = TEX_PATCHES[id];
+  if (patches)
+    for (const o of meshes)
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (patches[m.name]) patchTexture(m.map, patches[m.name]);
   const matName = (o) => (Array.isArray(o.material) ? o.material[0] : o.material).name;
 
   // overall size → uniform scale to the real car length, origin on the ground at the centre
@@ -134,7 +184,7 @@ function prepare(id, src, scene) {
     const M = new THREE.Matrix4().multiplyMatrices(N, o.matrixWorld);
     if (src.paint.includes(mat.name)) paint.push(bake(o.geometry, M));
     else if (src.wheel.includes(mat.name)) wheelParts.push({ geo: bakeKeep(o.geometry, M), material: mat, tyre: mat.name === src.tyre });
-    else if (BADGE.test(mat.name)) continue; // makers' badges and model scripts left off entirely
+    else if (BADGE.test(mat.name)) rest.push({ geo: bakeKeep(o.geometry, M), material: mat, badge: true }); // painted body colour per livery
     else rest.push({ geo: bakeKeep(o.geometry, M), material: mat });
   }
 
@@ -292,8 +342,9 @@ export function makeCar(liveryOrId) {
     m.userData.paint = true;
     car.add(m);
   }
+  const badgePaint = new THREE.MeshStandardMaterial({ color: livery.top, metalness: 0.35, roughness: 0.4 });
   for (const r of tpl.rest) {
-    const m = new THREE.Mesh(r.geo, r.material);
+    const m = new THREE.Mesh(r.geo, r.badge ? badgePaint : r.material);
     m.castShadow = !r.material.transparent;
     m.userData.glass = !!r.material.transparent; // hidden from the driver's seat
     car.add(m);
