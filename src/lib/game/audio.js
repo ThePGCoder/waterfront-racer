@@ -1,25 +1,33 @@
 // src/lib/game/audio.js  [codebase: waterfront-racer]
 // Synthesised engine sounds per car (Web Audio, no samples):
 //   m3      — S14 2.3 L four, rev-happy, raspy induction, crackles on lift
-//   skyline — RB26 twin-turbo straight six, smooth howl, turbo whistle + blow-off flutter
-//   sierra  — YB 2.0 L turbo four, lumpy and loud, big whistle, anti-lag bangs
+//   skyline (Kanto Thunder R) — twin-turbo straight six, smooth howl, turbo whistle + blow-off flutter
+//   sierra (Dagenham Cyclone) — 2.0 L turbo four, lumpy and loud, big whistle, anti-lag bangs
 // Plus tyre squeal, wall scrape, impacts, and positional AI engines.
 
+// Each engine is one clean additive tone: `orders` gives the strength of each engine order in
+// half-orders of crank speed (index 1 = ½ order rumble, 2 = 1st order, … the firing frequency is
+// cyl/2 orders). Shaped per engine, then lightly saturated — no buzzy saw/square stacks.
 export const ENGINE_PROFILES = {
   m3: {
     cyl: 4, idle: 1100, redline: 8800, gears: [17, 27, 38, 50, 64],
-    mix: { saw: 0.55, sub: 0.35, hi: 0.3 }, drive: 3.2, bright: 1.25, noise: 0.22,
-    turbo: null, pops: 0.35
+    // four: strong 2nd order (firing), crisp upper orders for the rasp
+    orders: { 1: 0.12, 2: 0.18, 4: 1, 6: 0.22, 8: 0.5, 10: 0.12, 12: 0.26, 16: 0.12, 20: 0.06 },
+    drive: 1.35, bright: 1.2, noise: 0.06, turbo: null, pops: 0.25
   },
   skyline: {
     cyl: 6, idle: 1000, redline: 8000, gears: [19, 30, 42, 55, 72],
-    mix: { saw: 0.5, sub: 0.15, hi: 0.4 }, drive: 1.8, bright: 1.0, noise: 0.12,
-    turbo: { lo: 2400, hi: 5600, level: 0.035, bov: 'flutter' }, pops: 0.1
+    // straight six: 3rd order firing, smooth, a silky 6th and 9th
+    orders: { 2: 0.08, 6: 1, 9: 0.18, 12: 0.45, 18: 0.2, 24: 0.08 },
+    drive: 1.15, bright: 1.0, noise: 0.04,
+    turbo: { lo: 2400, hi: 5600, level: 0.03, bov: 'flutter' }, pops: 0.08
   },
   sierra: {
     cyl: 4, idle: 1200, redline: 7500, gears: [18, 29, 41, 54, 72],
-    mix: { saw: 0.6, sub: 0.5, hi: 0.15 }, drive: 4.2, bright: 0.85, noise: 0.28,
-    turbo: { lo: 1700, hi: 4200, level: 0.055, bov: 'pssh' }, pops: 1.0
+    // turbo four: deeper, more ½ and 1st order lump, fewer highs (the turbo damps the exhaust)
+    orders: { 1: 0.22, 2: 0.3, 3: 0.1, 4: 1, 6: 0.3, 8: 0.35, 12: 0.12, 16: 0.05 },
+    drive: 1.6, bright: 0.85, noise: 0.08,
+    turbo: { lo: 1700, hi: 4200, level: 0.045, bov: 'pssh' }, pops: 0.7
   }
 };
 
@@ -64,26 +72,32 @@ class EngineVoice {
     shaper.oversample = '2x';
     this.lp = ac.createBiquadFilter();
     this.lp.type = 'lowpass';
-    this.lp.Q.value = 2.5;
+    this.lp.Q.value = 0.75; // gentle roll-off, no whistling resonance
     // a resonant body/exhaust peak
     this.body = ac.createBiquadFilter();
     this.body.type = 'peaking';
-    this.body.gain.value = 6;
-    this.body.Q.value = 1.4;
+    this.body.gain.value = 3;
+    this.body.Q.value = 0.9;
     mix.connect(shaper).connect(this.lp).connect(this.body).connect(out);
 
-    const osc = (type, level) => {
+    // one periodic wave holding the engine's order spectrum; two voices a few cents apart
+    // (left and right banks of the exhaust) give it body without any harshness
+    const N = 32;
+    const real = new Float32Array(N);
+    const imag = new Float32Array(N);
+    for (const [k, a] of Object.entries(this.p.orders)) if (k < N) imag[k] = a;
+    const wave = ac.createPeriodicWave(real, imag);
+    const osc = (detune, level) => {
       const o = ac.createOscillator();
-      o.type = type;
+      o.setPeriodicWave(wave);
+      o.detune.value = detune;
       const g = ac.createGain();
       g.gain.value = level;
       o.connect(g).connect(mix);
       o.start();
       return o;
     };
-    this.oSaw = osc('sawtooth', this.p.mix.saw);
-    this.oSub = osc('square', this.p.mix.sub);
-    this.oHi = osc('triangle', this.p.mix.hi);
+    this.voices = [osc(-4, 0.5), osc(5, 0.42)];
 
     // exhaust / induction noise, follows firing frequency
     const n = ac.createBufferSource();
@@ -131,13 +145,12 @@ class EngineVoice {
     const r = this.rpm / p.redline;
 
     const fire = (this.rpm / 60) * (p.cyl / 2);
-    this.oSaw.frequency.setTargetAtTime(fire, t, 0.015);
-    this.oSub.frequency.setTargetAtTime(fire * 0.5, t, 0.015);
-    this.oHi.frequency.setTargetAtTime(fire * (p.cyl === 6 ? 1.5 : 2), t, 0.015);
+    const half = this.rpm / 60 / 2; // the wave's fundamental is ½ order of crank speed
+    for (const o of this.voices) o.frequency.setTargetAtTime(half, t, 0.02);
     this.nBand.frequency.setTargetAtTime(fire * 3, t, 0.03);
     this.nGain.gain.setTargetAtTime(p.noise * (0.3 + throttle), t, 0.05);
     const load = this.shiftCut > 0 ? 0.25 : 0.4 + 0.6 * throttle;
-    this.lp.frequency.setTargetAtTime((500 + r * 3800 * (0.45 + 0.55 * throttle)) * p.bright, t, 0.04);
+    this.lp.frequency.setTargetAtTime((700 + r * 4200 * (0.5 + 0.5 * throttle)) * p.bright, t, 0.05);
     this.body.frequency.setTargetAtTime(180 + r * 420, t, 0.05);
     this.out.gain.setTargetAtTime(level * (0.55 + 0.45 * r) * load, t, 0.03);
     this.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, 0.05);
@@ -209,9 +222,7 @@ class EngineVoice {
 
   dispose() {
     try {
-      this.oSaw.stop();
-      this.oSub.stop();
-      this.oHi.stop();
+      this.voices.forEach((o) => o.stop());
       this.tOsc?.stop();
     } catch {}
     this.out.disconnect();
@@ -236,8 +247,8 @@ export class AudioEngine {
     sq.loop = true;
     const sqF = ac.createBiquadFilter();
     sqF.type = 'bandpass';
-    sqF.frequency.value = 1100;
-    sqF.Q.value = 6;
+    sqF.frequency.value = 1150;
+    sqF.Q.value = 14; // narrow: a tonal squeal rather than hiss
     this.squeal = ac.createGain();
     this.squeal.gain.value = 0;
     sq.connect(sqF).connect(this.squeal).connect(this.master);
@@ -278,7 +289,7 @@ export class AudioEngine {
     const t = this.ac.currentTime;
     this.player.update(dt, player.speed, player.throttle, player.boost, 0.5);
     const sq = Math.max(0, Math.min(1, (player.slip - 2.5) / 7));
-    this.squeal.gain.setTargetAtTime(sq * 0.12, t, 0.05);
+    this.squeal.gain.setTargetAtTime(sq * 0.16, t, 0.06);
     this.scrape.gain.setTargetAtTime(player.scraping ? Math.min(0.15, Math.abs(player.speed) * 0.005) : 0, t, 0.04);
     if (player.hit > 3) this.impact(Math.min(1, player.hit / 20));
 

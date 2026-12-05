@@ -581,7 +581,7 @@ export const BUILDINGS = [
   "lean": 25.7
  },
  {
-  "name": "BP House",
+  "name": "Harbour House",
   "h": 42,
   "style": "bp",
   "pts": [

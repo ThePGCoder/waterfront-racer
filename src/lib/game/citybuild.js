@@ -282,15 +282,6 @@ function michaelFowlerCentre(r) {
     }
     g.add(corner);
   }
-  // the two stair canopies running down from the foyer roof
-  const canopyMat = new THREE.MeshStandardMaterial({ color: '#9c9c99', roughness: 0.8 });
-  for (const a of [Math.PI / 2 + 0.25, -Math.PI / 2 - 0.25]) {
-    const c = new THREE.Mesh(new THREE.BoxGeometry(5, 0.5, 12), canopyMat);
-    c.position.set(Math.sin(a) * (r + 3), 5.5, Math.cos(a) * (r + 3));
-    c.rotation.y = a;
-    c.rotateX(-0.38);
-    g.add(c);
-  }
   g.traverse((o) => {
     if (o.isMesh) {
       o.castShadow = true;

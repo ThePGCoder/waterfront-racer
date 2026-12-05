@@ -80,11 +80,16 @@ export class AICar {
       if (gap < -T.length / 2) gap += T.length;
       if (gap > T.length / 2) gap -= T.length;
       if (gap > 0 && gap < 18 && Math.abs(o.off - this.off) < 2.6) {
-        const side = o.off > 0 ? -1 : 1;
+        // pick a side once and keep it while alongside (flip-flopping made close cars wiggle)
+        let side = o.off > 0 ? -1 : 1;
+        if (this._passSide && Math.abs(o.off) < 1.2) side = this._passSide;
+        this._passSide = side;
+        this._passTimer = 1.5;
         wantOff = o.off + side * 3.4;
         if (gap < 7) target = Math.min(target, (o.v ?? target) * 0.97);
       }
     }
+    if ((this._passTimer = (this._passTimer ?? 0) - dt) <= 0) this._passSide = null;
     const lim = TRACK_WIDTH / 2 - 1.4;
     wantOff = Math.max(-lim, Math.min(lim, wantOff));
 
@@ -103,7 +108,7 @@ export class AICar {
     const prevOff = this.off;
     if (racing) {
       const maxRate = 0.1 + this.v * 0.09; // m/s of lateral movement
-      const want = (wantOff - this.off) * 1.6;
+      const want = (wantOff - this.off) * 1.1;
       this.off += Math.max(-maxRate, Math.min(maxRate, want)) * dt;
     }
     this.dist += this.v * dt;

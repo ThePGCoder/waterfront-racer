@@ -1,5 +1,5 @@
 // src/lib/game/car.js  [codebase: waterfront-racer]
-// Group A touring cars: BMW M3 (E30), Nissan Skyline GT-R (R32), Ford Sierra RS500.
+// Group A touring cars (fictional makes): Bavaria S14 Sport, Kanto Thunder R, Dagenham Cyclone RS.
 // Bodies are extruded side profiles; liveries are painted on canvases that map
 // onto the body sides. Also: per-model handling + the player physics.
 import * as THREE from 'three';
@@ -12,7 +12,7 @@ import { TRACK_WIDTH } from './track.js';
 // ---------------------------------------------------------------------------
 export const MODELS = {
   m3: {
-    name: 'BMW M3 (E30)',
+    name: 'Bavaria S14 Sport',
     blurb: '2.3 L S14 four · ~300 hp · light and nimble, screams to 8,500 rpm',
     width: 1.78,
     cabinWidth: 1.42,
@@ -42,8 +42,8 @@ export const MODELS = {
     sound: 'm3'
   },
   skyline: {
-    name: 'Nissan Skyline GT-R (R32)',
-    blurb: '2.6 L RB26DETT twin-turbo six · ~600 hp · all-wheel-drive "Godzilla"',
+    name: 'Kanto Thunder R',
+    blurb: '2.6 L RB26DETT twin-turbo six · ~600 hp · all-wheel drive',
     width: 1.8,
     cabinWidth: 1.44,
     wheelR: 0.32,
@@ -71,7 +71,7 @@ export const MODELS = {
     sound: 'skyline'
   },
   sierra: {
-    name: 'Ford Sierra RS500 Cosworth',
+    name: 'Dagenham Cyclone RS',
     blurb: '2.0 L YB turbo four · ~550 hp · big boost, big lag, loves to slide',
     width: 1.8,
     cabinWidth: 1.44,
@@ -103,9 +103,9 @@ export const MODELS = {
 
 // Real-world dimensions (Group A ride height). L/W/H/wheelbase in metres.
 export const DIMS = {
-  m3: { L: 4.345, W: 1.68, H: 1.3, WB: 2.565, cab: 1.3 }, // E30 M3
-  skyline: { L: 4.545, W: 1.755, H: 1.3, WB: 2.615, cab: 1.36 }, // R32 GT-R
-  sierra: { L: 4.46, W: 1.72, H: 1.34, WB: 2.61, cab: 1.34 } // Sierra RS500 3-door
+  m3: { L: 4.345, W: 1.68, H: 1.3, WB: 2.565, cab: 1.3 }, // Bavaria S14
+  skyline: { L: 4.545, W: 1.755, H: 1.3, WB: 2.615, cab: 1.36 }, // Kanto Thunder R
+  sierra: { L: 4.46, W: 1.72, H: 1.34, WB: 2.61, cab: 1.34 } // Dagenham Cyclone 3-door
 };
 for (const [id, m] of Object.entries(MODELS)) {
   const d = DIMS[id];
@@ -130,12 +130,12 @@ for (const [id, m] of Object.entries(MODELS)) {
 // Liveries
 // ---------------------------------------------------------------------------
 export const LIVERIES = [
-  { id: 'm3-1', model: 'm3', name: 'Schnitzer M3 #1', number: '1', paint: 'sony', top: '#f6f6f6' },
-  { id: 'skyline-1', model: 'skyline', name: 'Nissan GT-R #1', number: '1', paint: 'nissan', top: '#d71920' },
-  { id: 'sierra-05', model: 'sierra', name: 'Mobil Sierra #05', number: '05', paint: 'mobil', top: '#f6f6f6' },
-  { id: 'm3-2', model: 'm3', name: 'Schnitzer M3 #2', number: '2', paint: 'sony', top: '#f6f6f6' },
-  { id: 'skyline-2', model: 'skyline', name: 'Nissan GT-R #2', number: '2', paint: 'nissan', top: '#d71920' },
-  { id: 'sierra-6', model: 'sierra', name: 'Texaco Sierra #6', number: '6', paint: 'texaco', top: '#1a1a1a' }
+  { id: 'm3-1', model: 'm3', name: 'Bavaria Works #1', number: '1', paint: 'sony', top: '#f6f6f6' },
+  { id: 'skyline-1', model: 'skyline', name: 'Kanto Racing #1', number: '1', paint: 'nissan', top: '#d71920' },
+  { id: 'sierra-05', model: 'sierra', name: 'Petrolux Cyclone #05', number: '05', paint: 'mobil', top: '#f6f6f6' },
+  { id: 'm3-2', model: 'm3', name: 'Bavaria Works #2', number: '2', paint: 'sony', top: '#f6f6f6' },
+  { id: 'skyline-2', model: 'skyline', name: 'Kanto Racing #2', number: '2', paint: 'nissan', top: '#d71920' },
+  { id: 'sierra-6', model: 'sierra', name: 'Starfuel Cyclone #6', number: '6', paint: 'texaco', top: '#1a1a1a' }
 ];
 
 const S = 220; // canvas px per metre
@@ -206,18 +206,18 @@ export function paintSide(model, livery, mirror, glb = false) {
   switch (livery.paint) {
     case 'sony': {
       rect(-3, 0, 3, 2, '#f6f6f6');
-      // BMW Motorsport tricolour sweeping up behind the front wheel
+      // works tricolour sweeping up behind the front wheel
       const cols = ['#5aa9e6', '#2c2a86', '#d6202a'];
       cols.forEach((col, k) => {
         const b0 = fw - 0.52 - k * 0.2;
         poly([[b0, 0.2], [b0 - 0.2, 0.2], [b0 - 0.78, 1.45], [b0 - 0.58, 1.45]], col);
       });
-      text('SONY', -0.28, 0.68, 0.3, '#14215e', { maxW: 1.3 });
-      text('WALKMAN', -0.28, 0.43, 0.12, '#d6202a', { italic: true, maxW: 1.0 });
+      text('SONIQ', -0.28, 0.68, 0.3, '#14215e', { maxW: 1.3 });
+      text('HI-FI', -0.28, 0.43, 0.12, '#d6202a', { italic: true, maxW: 1.0 });
       numberBox(-1.0, 0.7, 0.38, '#ffffff', '#111');
-      text('Mobil', rw - 0.55, 0.62, 0.11, '#0b3c9e', { font: 'Arial', weight: '700' });
-      text('BMW Motorsport', fw + 0.15, 0.55, 0.07, '#333', { font: 'Arial', weight: '700' });
-      text('YOKOHAMA', rw + 0.05, 0.3, 0.07, '#d7000f', { font: 'Arial', weight: '700' });
+      text('Petrolux', rw - 0.55, 0.62, 0.11, '#0b3c9e', { font: 'Arial', weight: '700' });
+      text('Bavaria Motorsport', fw + 0.15, 0.55, 0.07, '#333', { font: 'Arial', weight: '700' });
+      text('TREADLINE', rw + 0.05, 0.3, 0.07, '#d7000f', { font: 'Arial', weight: '700' });
       break;
     }
     case 'nissan': {
@@ -226,36 +226,21 @@ export function paintSide(model, livery, mirror, glb = false) {
       poly([[-3, 0.76], [3, 0.76], [3, 2], [-3, 2]], '#d71920');
       // blue pinstripe at the colour split
       rect(-3, 0.73, 3, 0.76, '#1c4fa0');
-      text('NISSAN', -0.1, 0.52, 0.2, '#222', { maxW: 1.5 });
+      text('NOVA', -0.1, 0.52, 0.2, '#222', { maxW: 1.5 });
       numberBox(-0.85, 0.92, 0.26, '#ffffff', '#111', true);
-      text('SANSUI', rw - 0.45, 0.58, 0.1, '#222', { maxW: 0.7 });
-      text('Castrol', fw + 0.2, 0.55, 0.09, '#007a3d', { font: 'Arial', weight: '700', italic: true });
-      text('YOKOHAMA', -0.1, 0.32, 0.07, '#d7000f', { font: 'Arial', weight: '700' });
-      text('NISMO', fw - 0.62, 0.89, 0.08, '#ffffff');
+      text('AURALUX', rw - 0.45, 0.58, 0.1, '#222', { maxW: 0.7 });
+      text('Velocity Oil', fw + 0.2, 0.55, 0.09, '#007a3d', { font: 'Arial', weight: '700', italic: true });
+      text('TREADLINE', -0.1, 0.32, 0.07, '#d7000f', { font: 'Arial', weight: '700' });
+      text('KRS', fw - 0.62, 0.89, 0.08, '#ffffff');
       break;
     }
     case 'mobil': {
       rect(-3, 0, 3, 2, '#f6f6f6');
       rect(-3, 0.2, 3, 0.4, '#1d3f94'); // blue sill band
       rect(-3, 0.42, 3, 0.455, '#d71920'); // red pinstripe
-      // "Mobil" with the red o
-      {
-        const x0 = -0.32;
-        const h = 0.3;
-        g.save();
-        g.font = `900 ${h * S}px Arial Black, Arial`;
-        const wM = g.measureText('M').width / S;
-        const wO = g.measureText('o').width / S;
-        const wB = g.measureText('bil').width / S;
-        g.restore();
-        const total = wM + wO + wB;
-        let x = x0 - total / 2;
-        text('M', x + wM / 2, 0.7, h, '#0b3c9e');
-        x += wM;
-        text('o', x + wO / 2, 0.7, h, '#d71920');
-        x += wO;
-        text('bil', x + wB / 2, 0.7, h, '#0b3c9e');
-      }
+      // "Petrolux" with a red x
+      text('Petrol', -0.5, 0.7, 0.28, '#0b3c9e', { maxW: 1.0 });
+      text('ux', 0.14, 0.7, 0.28, '#d71920', { maxW: 0.4 });
       // 05 panel on the front of the door
       {
         const x = 0.62;
@@ -263,11 +248,11 @@ export function paintSide(model, livery, mirror, glb = false) {
         rect(x - 0.22, 0.52, x + 0.22, 0.9, '#fff');
         text(livery.number, x, 0.71, 0.3, '#111', { maxW: 0.4 });
       }
-      text('BRIDGESTONE', fw + 0.1, 0.84, 0.07, '#111', { font: 'Arial', weight: '700' });
-      text('NGK', fw + 0.15, 0.62, 0.1, '#d71920');
-      text('SIGCHROME', rw + 0.05, 0.84, 0.08, '#d71920', { font: 'Arial', weight: '800', italic: true });
-      text('GERNI', rw - 0.25, 0.6, 0.11, '#111');
-      text('HDT', -1.0, 0.3, 0.09, '#ffffff');
+      text('STONEGRIP', fw + 0.1, 0.84, 0.07, '#111', { font: 'Arial', weight: '700' });
+      text('SPARKO', fw + 0.15, 0.62, 0.1, '#d71920');
+      text('CHROMAX', rw + 0.05, 0.84, 0.08, '#d71920', { font: 'Arial', weight: '800', italic: true });
+      text('AQUAJET', rw - 0.25, 0.6, 0.11, '#111');
+      text('WRT', -1.0, 0.3, 0.09, '#ffffff');
       break;
     }
     case 'texaco': {
@@ -275,10 +260,10 @@ export function paintSide(model, livery, mirror, glb = false) {
       rect(-3, 0.2, 3, 0.5, '#111');
       rect(-3, 0.5, 3, 0.58, '#d71920');
       poly([[-3, 0.9], [3, 0.9], [3, 2], [-3, 2]], '#1a1a1a');
-      text('TEXACO', -0.3, 0.72, 0.2, '#d71920', { maxW: 1.4 });
+      text('STARFUEL', -0.3, 0.72, 0.2, '#d71920', { maxW: 1.4 });
       numberBox(0.62, 0.72, 0.28, '#ffffff', '#111');
-      text('EGGENBERGER', -0.3, 0.36, 0.08, '#ffffff', { font: 'Arial', weight: '700' });
-      text('Ford', rw - 0.3, 0.72, 0.12, '#1d3f94', { font: 'Georgia', weight: '700', italic: true });
+      text('CYCLONE WORKS', -0.3, 0.36, 0.08, '#ffffff', { font: 'Arial', weight: '700' });
+      text('Dagenham', rw - 0.3, 0.72, 0.12, '#1d3f94', { font: 'Georgia', weight: '700', italic: true });
       break;
     }
   }
@@ -356,10 +341,10 @@ export function topDecals(livery) {
             g.fillStyle = c;
             g.fillRect(0, 20 + k * 22, w, 22);
           });
-          centreText(g, 'SONY', w / 2, 170, 70, '#14215e');
+          centreText(g, 'SONIQ', w / 2, 170, 70, '#14215e');
         }),
         roof: roofNumber(n, '#f6f6f6'),
-        sun: 'Sony Car Audio',
+        sun: 'SONIQ Car Audio',
         sunBg: '#f6f6f6',
         sunFg: '#14215e'
       };
@@ -368,13 +353,13 @@ export function topDecals(livery) {
         bonnet: decalTex(256, 256, (g, w, h) => {
           g.fillStyle = '#d71920';
           g.fillRect(0, 0, w, h);
-          centreText(g, 'NISSAN', w / 2, 70, 52, '#ffffff');
+          centreText(g, 'NOVA', w / 2, 70, 52, '#ffffff');
           g.fillStyle = '#fff';
           g.fillRect(w / 2 - 34, 120, 68, 80);
           centreText(g, n, w / 2, 162, 64, '#111');
         }),
         roof: roofNumber(n, '#d71920'),
-        sun: 'NISSAN',
+        sun: 'NOVA',
         sunBg: '#ffffff',
         sunFg: '#d71920'
       };
@@ -385,10 +370,10 @@ export function topDecals(livery) {
           g.fillRect(0, 0, w, h);
           g.fillStyle = '#1d3f94';
           g.fillRect(0, 200, w, 56);
-          centreText(g, 'Mobil', w / 2, 110, 64, '#0b3c9e');
+          centreText(g, 'Petrolux', w / 2, 110, 64, '#0b3c9e');
         }),
         roof: roofNumber(n, '#f6f6f6'),
-        sun: 'Mobil 1',
+        sun: 'Petrolux One',
         sunBg: '#f6f6f6',
         sunFg: '#0b3c9e'
       };
@@ -401,10 +386,10 @@ export function topDecals(livery) {
           g.beginPath();
           g.arc(w / 2, 120, 60, 0, Math.PI * 2);
           g.fill();
-          centreText(g, 'TEXACO', w / 2, 120, 34, '#fff');
+          centreText(g, 'STARFUEL', w / 2, 120, 34, '#fff');
         }),
         roof: roofNumber(n, '#1a1a1a'),
-        sun: 'TEXACO',
+        sun: 'STARFUEL',
         sunBg: '#d71920',
         sunFg: '#ffffff'
       };

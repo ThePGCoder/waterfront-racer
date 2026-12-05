@@ -1,0 +1,42 @@
+// firestore.rules  [codebase: waterfront-racer]
+// Paste into Firebase console › Firestore Database › Rules (or deploy with `firebase deploy --only firestore`).
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // all-time leaderboard: anyone can read; anyone can add one well-formed time; nobody can edit or delete
+    match /leaderboard/{id} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['initials', 'time_ms', 'layout', 'laps', 'car', 'year', 'created_at'])
+        && request.resource.data.initials is string && request.resource.data.initials.matches('^[A-Z]{3}$')
+        && request.resource.data.layout in ['original', 'grandprix', 'revised']
+        && request.resource.data.laps in [1, 2, 3, 5, 10]
+        && request.resource.data.car in ['m3', 'skyline', 'sierra']
+        && request.resource.data.year is int && request.resource.data.year >= 1985 && request.resource.data.year <= 1996
+        && request.resource.data.time_ms is int
+        && request.resource.data.time_ms > request.resource.data.laps * 30000
+        && request.resource.data.time_ms < request.resource.data.laps * 600000
+        && request.resource.data.created_at == request.time;
+      allow update, delete: if false;
+    }
+
+    // visitor counters: can only ever go up by one
+    match /stats/visits {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['total', 'unique'])
+        && request.resource.data.total == 1 && request.resource.data.unique in [0, 1];
+      allow update: if request.resource.data.keys().hasOnly(['total', 'unique'])
+        && request.resource.data.total == resource.data.total + 1
+        && request.resource.data.unique in [resource.data.get('unique', 0), resource.data.get('unique', 0) + 1];
+      allow delete: if false;
+    }
+    match /stats/{day} {
+      allow read: if day.matches('^day-[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+      allow create: if day.matches('^day-[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.keys().hasOnly(['total']) && request.resource.data.total == 1;
+      allow update: if day.matches('^day-[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.keys().hasOnly(['total']) && request.resource.data.total == resource.data.total + 1;
+      allow delete: if false;
+    }
+  }
+}

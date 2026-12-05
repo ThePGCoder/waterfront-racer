@@ -205,7 +205,8 @@ export class Game {
       if (k === 'enter' && this.state === 'finished') this.resetRace();
       if (k === 'm') this.toggleMute();
       if (k === 'o') this.useAO = !this.useAO;
-      if (k === 'p') {
+      if (k === 'p') this.togglePause();
+      if (k === 'h') {
         this.photoOn = !this.photoOn;
         this.world.setPhoto?.(this.photoOn);
       }
@@ -218,7 +219,13 @@ export class Game {
 
     // drag (any mouse button) to orbit, wheel to zoom, double-click to recentre
     const L = this.look;
+    const touches = new Map();
     this._pd = (e) => {
+      touches.set(e.pointerId, [e.clientX, e.clientY]);
+      if (touches.size === 2) {
+        const [a, b] = [...touches.values()];
+        L.pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), zoom: L.zoom, speed: this.free.speed };
+      }
       L.dragging = true;
       L.lx = e.clientX;
       L.ly = e.clientY;
@@ -227,6 +234,15 @@ export class Game {
     };
     this._pm = (e) => {
       if (!L.dragging) return;
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
+      if (touches.size === 2 && L.pinch) {
+        const [a, b] = [...touches.values()];
+        const r = L.pinch.d / Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1]));
+        if (this.free.on) this.free.speed = Math.max(3, Math.min(400, L.pinch.speed / r));
+        else L.zoom = Math.max(0.5, Math.min(400, L.pinch.zoom * r * r));
+        L.idle = 0;
+        return;
+      }
       if (this.free.on) {
         this.free.yaw -= (e.clientX - L.lx) * 0.005;
         this.free.pitch = Math.max(-1.5, Math.min(1.5, this.free.pitch - (e.clientY - L.ly) * 0.005));
@@ -235,12 +251,15 @@ export class Game {
         return;
       }
       L.yaw -= (e.clientX - L.lx) * 0.006;
-      L.pitch = Math.max(-0.25, Math.min(1.2, L.pitch + (e.clientY - L.ly) * 0.004));
+      L.pitch = Math.max(-0.25, Math.min(1.45, L.pitch + (e.clientY - L.ly) * 0.004));
       L.lx = e.clientX;
       L.ly = e.clientY;
       L.idle = 0;
     };
-    this._pu = () => {
+    this._pu = (e) => {
+      touches.delete(e?.pointerId);
+      if (touches.size < 2) L.pinch = null;
+      if (touches.size) return;
       L.dragging = false;
       L.idle = 0;
     };
@@ -250,7 +269,9 @@ export class Game {
         this.free.speed = Math.max(3, Math.min(400, this.free.speed * (e.deltaY > 0 ? 0.85 : 1.18)));
         return;
       }
-      L.zoom = Math.max(0.5, Math.min(14, L.zoom * (e.deltaY > 0 ? 1.12 : 0.89)));
+      // zoom right out over the city while still driving (the car keeps its controls)
+      const f = L.zoom > 3 ? 1.22 : 1.12;
+      L.zoom = Math.max(0.5, Math.min(400, L.zoom * (e.deltaY > 0 ? f : 1 / f)));
     };
     this._dbl = () => {
       L.yaw = 0;
@@ -288,6 +309,17 @@ export class Game {
     return inp;
   }
 
+  /** pause / resume (P, or the pause button) */
+  togglePause(force) {
+    this.paused = force ?? !this.paused;
+    if (this.paused) this.audio?.ac.suspend();
+    else {
+      this.audio?.resume();
+      this.clock.getDelta(); // don't jump forward by the time spent paused
+    }
+    this._emitHud();
+  }
+
   toggleMute() {
     this.muted = !this.muted;
     this.audio?.setMuted(this.muted);
@@ -298,6 +330,7 @@ export class Game {
     this._raf = requestAnimationFrame(this._loop);
     const dt = Math.min(this.clock.getDelta(), 1 / 30);
     if (this.free.on) this._freeStep(dt);
+    else if (this.paused) this._updateCamera(dt); // paused: still free to look and zoom around
     else this.step(dt);
     if (this.useAO) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
@@ -588,7 +621,9 @@ export class Game {
   _collisions(dt) {
     const P = this.player;
     const R = 2.1;
-    // collisions off: the player drives through the field like a ghost
+    // Player vs field: a touch, not a shunt. Only the player's car is moved out of the overlap and
+    // only its closing speed is taken away (no bounce); the other car isn't pushed off its line.
+    // One damage hit per contact, not one per frame.
     for (const ai of this.opts.collisions ? this.ais : []) {
       const dx = P.x - ai.x;
       const dz = P.z - ai.z;
@@ -597,28 +632,31 @@ export class Game {
         const nx = dx / d;
         const nz = dz / d;
         const push = R * 2 - d;
-        P.x += nx * push * 0.7;
-        P.z += nz * push * 0.7;
+        P.x += nx * push;
+        P.z += nz * push;
         const avx = Math.sin(ai.h) * ai.v;
         const avz = Math.cos(ai.h) * ai.v;
         const rel = (P.vx - avx) * nx + (P.vz - avz) * nz;
         if (rel < 0) {
-          P.vx -= nx * rel * 1.2;
-          P.vz -= nz * rel * 1.2;
-          P.lastHit = Math.max(P.lastHit, Math.abs(rel));
-          const k = this.ais.indexOf(ai);
-          const mid = new THREE.Vector3((P.x + ai.x) / 2, 0.55, (P.z + ai.z) / 2);
-          if (this.opts.damage) {
-            this.fx.hit(this.playerMesh, mid, new THREE.Vector3(nx, 0, nz), Math.abs(rel));
-            this.fx.hit(this.aiMeshes[k], mid, new THREE.Vector3(-nx, 0, -nz), Math.abs(rel));
+          P.vx -= nx * rel;
+          P.vz -= nz * rel;
+          const now = this.raceTime;
+          if (!ai._lastTouch || now - ai._lastTouch > 0.6) {
+            ai._lastTouch = now;
+            P.lastHit = Math.max(P.lastHit, Math.abs(rel));
+            ai.v *= 0.985; // a scrub of speed for the car that was hit
+            if (this.opts.damage && Math.abs(rel) > 2) {
+              const k = this.ais.indexOf(ai);
+              const mid = new THREE.Vector3((P.x + ai.x) / 2, 0.55, (P.z + ai.z) / 2);
+              this.fx.hit(this.playerMesh, mid, new THREE.Vector3(nx, 0, nz), Math.abs(rel));
+              this.fx.hit(this.aiMeshes[k], mid, new THREE.Vector3(-nx, 0, -nz), Math.abs(rel));
+            }
           }
-          ai.v *= 0.97;
-          const pOff = this.T.lateral(P.x, P.z, P.idx);
-          ai.off += Math.sign(ai.off - pOff || 1) * push * 0.4;
         }
       }
     }
-    // AI vs AI: the car behind matches speed and eases sideways — no position jumps
+    // AI vs AI: the car behind just matches speed; it steers round in its own planner
+    // (no sideways nudging here — that fought the planner and made close cars wiggle)
     for (let a = 0; a < this.ais.length; a++)
       for (let b = a + 1; b < this.ais.length; b++) {
         const A = this.ais[a];
@@ -627,7 +665,6 @@ export class Game {
           const back = A.dist < B.dist ? A : B;
           const front = back === A ? B : A;
           back.v = Math.min(back.v, front.v * 0.995);
-          back.off += Math.sign(back.off - front.off || 1) * dt * Math.min(1.5, 0.1 + back.v * 0.06);
         }
       }
   }
@@ -701,7 +738,7 @@ export class Game {
     const cam = this.camera;
     // released: drift back behind the car after a moment
     L.idle += dt;
-    if (!L.dragging && L.idle > 1.2) {
+    if (!L.dragging && L.idle > 1.2 && L.zoom < 3) {
       const k = 1 - Math.exp(-dt * 2.5);
       L.yaw -= Math.atan2(Math.sin(L.yaw), Math.cos(L.yaw)) * k;
       L.pitch -= L.pitch * k;
@@ -778,6 +815,7 @@ export class Game {
       conditions: `${this.cond.label} · ${this.cond.temp}`,
       pit: this.pitStop ? { left: Math.max(0, this.pitStop.total - this.pitStop.t), total: this.pitStop.total, tyres: this.pitStop.tyres, repair: this.pitStop.repair } : null,
       pitCount: this.pitCount,
+      paused: !!this.paused,
       layout: this.T.key,
       lapTime: this.state === 'countdown' ? 0 : this.raceTime - this.lapStart,
       lastLap: this.lapTimes.at(-1) ?? null,

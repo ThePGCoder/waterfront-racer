@@ -548,16 +548,16 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
 
   // sponsor hoardings on the barriers
   const BANNERS = [
-    [`NISSAN MOBIL 500`, '#ffffff', '#c3002f'],
-    ['NISSAN MOTOR SPORT', '#c3002f', '#ffffff'],
-    ['Mobil', '#ffffff', '#0b3c9e'],
-    ['UNISYS', '#c8102e', '#ffffff'],
-    ['SHARP', '#ffffff', '#c8102e'],
-    ['SONY', '#111111', '#ffffff'],
-    ['BRIDGESTONE', '#111111', '#e60012'],
-    ['DUNLOP', '#ffd200', '#111111'],
+    [`WATERFRONT 500`, '#ffffff', '#c3002f'],
+    ['NOVA MOTOR SPORT', '#c3002f', '#ffffff'],
+    ['Petrolux', '#ffffff', '#0b3c9e'],
+    ['UNIDATA', '#c8102e', '#ffffff'],
+    ['KEEN', '#ffffff', '#c8102e'],
+    ['SONIQ', '#111111', '#ffffff'],
+    ['STONEGRIP', '#111111', '#e60012'],
+    ['ROADMASTER', '#ffd200', '#111111'],
     ['YOKOHAMA', '#ffffff', '#d7000f'],
-    ['Castrol', '#007a3d', '#ffffff'],
+    ['Velocity Oil', '#007a3d', '#ffffff'],
     ['SANSUI', '#111111', '#ffffff'],
     ['NGK', '#ffffff', '#c8102e'],
     ['THE EVENING POST', '#ffffff', '#111111'],
@@ -627,6 +627,37 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
       pier.position.set(-(l - mid), h / 2, 0); // local x = −lateral
       g.add(pier);
     }
+    // a landing and a flight of stairs down to the footpath at each end, running alongside the road
+    {
+      const stairMat = new THREE.MeshStandardMaterial({ color: '#a39e95', roughness: 0.9 });
+      const rise = 0.18;
+      const tread = 0.3;
+      const steps = Math.round(h / rise);
+      for (const [end, dir] of [[1, 1], [-1, -1]]) {
+        const x = end * (span / 2 + 1.15);
+        const landing = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.9, 4.5), mat);
+        landing.position.set(x, h, 0);
+        landing.castShadow = true;
+        g.add(landing);
+        for (let k = 0; k < steps; k++) {
+          const top = h - (k + 1) * rise;
+          if (top <= 0.02) break;
+          const st = new THREE.Mesh(new THREE.BoxGeometry(2.0, top, tread), stairMat);
+          st.position.set(x, top / 2, dir * (2.25 + (k + 0.5) * tread));
+          st.castShadow = st.receiveShadow = true;
+          g.add(st);
+        }
+        // handrails down both sides of the flight
+        const run = steps * tread;
+        const len = Math.hypot(run, h);
+        for (const side of [-1, 1]) {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, len), mat);
+          rail.position.set(x + side * 1.0, h / 2 + 0.95, dir * (2.25 + run / 2));
+          rail.rotation.x = dir * Math.atan2(h, run);
+          g.add(rail);
+        }
+      }
+    }
     if (banner) {
       const bm = new THREE.MeshBasicMaterial({ map: bannerTex(...banner) });
       for (const z of [2.3, -2.3]) {
@@ -653,19 +684,19 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
   };
   overJervois(1745, 6.2, '#9a9286'); // footbridge by the octagon towers
   if (Y.cityToSea) overJervois(1495, 6.8, '#c8b48a', 18, 30); // City to Sea bridge (1994)
-  const dunlop = T.corners.find((c) => c.name === 'Dunlop Bridge');
+  const dunlop = T.corners.find((c) => c.name === 'Grandstand Bridge');
   if (dunlop) {
     const c = T.tangents[dunlop.sample].z < 0 ? 1 : -1; // northbound: right (+) is the harbour side
-    bridgeAt(dunlop.sample, c * (W / 2 + 3), -c * (2 * LANE + W / 2 + 3), 5.6, '#2a2a2a', [c * (W / 2 + 1.5), -c * LANE, -c * (2 * LANE + W / 2 + 1.5)], ['DUNLOP', '#ffd200', '#111111']);
+    bridgeAt(dunlop.sample, c * (W / 2 + 3), -c * (2 * LANE + W / 2 + 3), 5.6, '#2a2a2a', [c * (W / 2 + 1.5), -c * LANE, -c * (2 * LANE + W / 2 + 1.5)], ['ROADMASTER', '#ffd200', '#111111']);
   }
 
   // big hoardings on scaffolding behind the fence on the start straight (cf. 1990 start photo)
   {
     const BOARDS = [
-      ['UNISYS', '#c8102e', '#ffffff'],
-      ['SHARP  SHARP', '#ffffff', '#c8102e'],
-      ['NISSAN', '#ffffff', '#c3002f'],
-      ['SONY', '#111111', '#ffffff']
+      ['UNIDATA', '#c8102e', '#ffffff'],
+      ['KEEN  KEEN', '#ffffff', '#c8102e'],
+      ['NOVA', '#ffffff', '#c3002f'],
+      ['SONIQ', '#111111', '#ffffff']
     ];
     const scaff = new THREE.MeshStandardMaterial({ color: '#8a8f96', metalness: 0.6, roughness: 0.5 });
     BOARDS.forEach((bd, k) => {
@@ -792,8 +823,8 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
     const city = buildTracedCity(scene, year, face, clearOrNull, groundY, nearTrack);
     avoid.push(...city.avoid);
 
-    // BP House: the green-and-gold BP shield on the roof, facing the harbour and the circuit
-    const bp = city.byName.get('BP House');
+    // Harbour House: the green-and-gold shield on the roof, facing the harbour and the circuit
+    const bp = city.byName.get('Harbour House');
     if (bp?.box) {
       const shield = canvasTex(
         512,
@@ -824,7 +855,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
           c.font = '900 250px Arial Black, Arial';
           c.textAlign = 'center';
           c.textBaseline = 'middle';
-          c.fillText('BP', w / 2, h * 0.46);
+          c.fillText('HH', w / 2, h * 0.46);
         },
         false
       );

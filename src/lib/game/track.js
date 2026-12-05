@@ -125,7 +125,7 @@ export const LAYOUTS = {
       add(P(1000, 2015));
       add(P(992, 1950), 'Wharf Loop');
       cRun(add, 1880, 1680, -CLANE);
-      jRun(add, 1260, 3460, LANE, { 1760: 'Dunlop Bridge' });
+      jRun(add, 1260, 3460, LANE, { 1760: 'Grandstand Bridge' });
       hairpin(add, 3560);
       jRun(add, 3460, 2250, -LANE);
     }
@@ -162,12 +162,12 @@ export const LAYOUTS = {
       add(P(985, 2480));
       add(P(1008, 2400));
       add(P(1018, 2320));
-      add(P(1015, 2220), 'Nissan Mobil Chicane');
+      add(P(1015, 2220), 'Te Aro Chicane');
       add(P(1040, 2165));
       add(P(1002, 2110));
       add(P(975, 2040));
       cRun(add, 1930, 1710, -CLANE);
-      jRun(add, 1260, 3460, LANE, { 1760: 'Dunlop Bridge' });
+      jRun(add, 1260, 3460, LANE, { 1760: 'Grandstand Bridge' });
       hairpin(add, 3560);
       jRun(add, 3460, 2450, -LANE);
     }
@@ -223,17 +223,17 @@ export const YEARS = [1985, 1986, 1987, 1988, 1989, 1990, 1991, 1992, 1993, 1994
 
 // Winners per the Wikipedia "Wellington 500" article.
 export const WINNERS = {
-  1985: 'Delcourt / Francevic — Volvo 240T',
-  1986: 'Brock / Moffat — Holden VK Commodore',
-  1987: 'Ludwig / Niedzwiedz — Ford Sierra RS500 (WTCC)',
-  1988: 'Pirro / Ravaglia — BMW M3',
-  1989: 'Pirro / Ravaglia — BMW M3',
-  1990: 'Pirro / Cecotto — BMW M3',
-  1991: 'Pirro / Winkelhock — BMW M3 Evolution',
-  1992: 'Longhurst / Morris — BMW M3 Evolution',
-  1993: 'Evans / Eichmann — Porsche 911 RS',
-  1994: 'Tim Harvey — BMW 318i',
-  1996: 'John Bowe — Ford EF Falcon'
+  1985: 'Delcourt / Francevic',
+  1986: 'Brock / Moffat',
+  1987: 'Ludwig / Niedzwiedz',
+  1988: 'Pirro / Ravaglia',
+  1989: 'Pirro / Ravaglia',
+  1990: 'Pirro / Cecotto',
+  1991: 'Pirro / Winkelhock',
+  1992: 'Longhurst / Morris',
+  1993: 'Evans / Eichmann',
+  1994: 'Tim Harvey',
+  1996: 'John Bowe'
 };
 
 export const layoutForYear = (y) => (y <= 1986 ? 'original' : y <= 1992 ? 'grandprix' : 'revised');

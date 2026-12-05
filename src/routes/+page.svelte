@@ -7,6 +7,7 @@
   import { loadCarModels, makeCar } from '$lib/game/carmodels.js';
   import { loadTerrain } from '$lib/game/terrain.js';
   import { CONDITIONS } from '$lib/game/race.js';
+  import * as fb from '$lib/firebase.js';
   import { YEARS, WINNERS, LAYOUTS, layoutForYear, Track } from '$lib/game/track.js';
 
   let canvas;
@@ -84,11 +85,9 @@
     board.loading = true;
     let rows = null;
     try {
-      const r = await fetch(`/api/leaderboard?layout=${board.layout}&laps=${board.laps}`);
-      const j = await r.json();
-      if (j.configured) rows = j.rows;
-    } catch {
-      /* offline / no server */
+      rows = await fb.topScores(board.layout, board.laps);
+    } catch (e) {
+      console.warn('leaderboard unavailable', e);
     }
     board.shared = rows !== null;
     board.rows =
@@ -123,13 +122,12 @@
     let rank = null;
     let shared = false;
     try {
-      const r = await fetch('/api/leaderboard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entry) });
-      if (r.ok) {
-        rank = (await r.json()).rank;
-        shared = true;
-      }
-    } catch {
-      /* no server */
+      const { created_at, ...row } = entry;
+      void created_at;
+      rank = await fb.submitScore(row);
+      shared = rank != null;
+    } catch (e) {
+      console.warn('could not save to the shared leaderboard', e);
     }
     if (rank == null) rank = 1 + localBoard().filter((e) => e.layout === entry.layout && e.laps === entry.laps && e.time_ms < entry.time_ms).length;
     submitted = { rank, shared };
@@ -138,6 +136,7 @@
   // ---------------- visitor log ----------------
   let visits = $state(null);
   async function logVisit() {
+    if (!fb.enabled) return;
     try {
       let vid = localStorage.getItem('w500-vid');
       const first = !vid;
@@ -145,18 +144,14 @@
         vid = crypto.randomUUID();
         localStorage.setItem('w500-vid', vid);
       }
-      let j = await (await fetch('/api/visits')).json();
-      if (!j.configured) return;
-      if (!sessionStorage.getItem('w500-logged')) {
-        sessionStorage.setItem('w500-logged', '1');
-        await fetch('/api/visits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vid, first }) });
-        j = await (await fetch('/api/visits')).json();
-      }
-      visits = j;
-    } catch {
-      /* no server */
+      const count = !sessionStorage.getItem('w500-logged');
+      sessionStorage.setItem('w500-logged', '1');
+      visits = await fb.logVisit(first, count);
+    } catch (e) {
+      console.warn('visitor counter unavailable', e);
     }
   }
+
 
   const fmt = (t) => {
     if (t == null) return '--:--.---';
@@ -400,7 +395,16 @@
       <small>Fuel{hud.pit.tyres ? ' · four new tyres' : ''}{hud.pit.repair ? ' · repairs' : ''}</small>
     </div>
   {/if}
-  <button class="menubtn" class:attop={showTouch} onclick={backToMenu} aria-label="Back to menu">☰ Menu</button>
+  <button class="menubtn" class:attop={showTouch} onclick={() => game?.togglePause()} aria-label={hud.paused ? 'Resume' : 'Pause'}>{hud.paused ? '▶ Resume' : '❚❚ Pause'}</button>
+  {#if hud.paused && hud.state !== 'finished'}
+    <div class="pausebox" role="dialog" aria-label="Paused">
+      <h2>PAUSED</h2>
+      <p class="dim">You can still drag and zoom to look around.</p>
+      <button class="go small" onclick={() => game?.togglePause(false)}>Resume</button>
+      <button class="ghost" onclick={() => (game?.resetRace(), game?.togglePause(false))}>Restart race</button>
+      <button class="ghost" onclick={backToMenu}>Back to menu</button>
+    </div>
+  {/if}
   {#if showTouch && hud.state !== 'finished'}
     <div class="touch left">
       <button aria-label="Steer left" onpointerdown={() => press('arrowleft', true)} onpointerup={() => press('arrowleft', false)} onpointerleave={() => press('arrowleft', false)} onpointercancel={() => press('arrowleft', false)}>◀</button>
@@ -579,7 +583,8 @@
               <dt><kbd>R</kbd></dt><dd>Put the car back on track</dd>
               <dt><kbd>M</kbd></dt><dd>Mute</dd>
               <dt><kbd>O</kbd></dt><dd>Shading on/off</dd>
-              <dt><kbd>P</kbd></dt><dd>1993 photo on/off</dd>
+              <dt><kbd>P</kbd></dt><dd>Pause</dd>
+              <dt><kbd>H</kbd></dt><dd>Historic aerial photo on/off</dd>
               <dt><kbd>F</kbd></dt><dd>Free camera (race pauses)</dd>
               <dt><kbd>Enter</kbd></dt><dd>Race again after the flag</dd>
               <dt><kbd>Esc</kbd></dt><dd>Back to the menu</dd>
@@ -589,7 +594,7 @@
             <h3>MOUSE</h3>
             <dl>
               <dt>Drag</dt><dd>Look around the car</dd>
-              <dt>Wheel</dt><dd>Zoom in and out</dd>
+              <dt>Wheel</dt><dd>Zoom, right out over the city (you keep driving)</dd>
               <dt>Double-click</dt><dd>Recentre</dd>
             </dl>
             <h3>FREE CAMERA</h3>
@@ -603,8 +608,9 @@
             <dl>
               <dt>◀ ▶</dt><dd>Steer (bottom left)</dd>
               <dt>GAS · BRAKE · HB</dt><dd>Bottom right</dd>
-              <dt>CAM · RESET · ☰</dt><dd>Top of the screen</dd>
-              <dt>Drag the view</dt><dd>Look around</dd>
+              <dt>CAM · RESET</dt><dd>Left side</dd>
+              <dt>Drag · pinch</dt><dd>Look around · zoom in and out</dd>
+              <dt>❚❚</dt><dd>Pause</dd>
             </dl>
             <h3>PIT STOPS</h3>
             <p class="note" style="margin:0 0 6px">Stop inside the yellow box just before the start line. The crew fill you up for the rest of the race, fit new tyres if yours are worn and fix damage. You start with fuel for the race distance, up to a full tank of about six laps, so 10-lap races need a fuel stop. Tyres wear faster when you slide and grip drops as they go, so a stop for fresh rubber can pay off in longer races. In races of five laps or more the other cars stop once too.</p>
@@ -1792,5 +1798,46 @@
       transform: scale(0.8);
       transform-origin: top left;
     }
+  }
+  .pausebox {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 20;
+    background: rgba(8, 18, 38, 0.92);
+    border: 2px solid #f26b1d;
+    border-radius: 12px;
+    padding: 22px 30px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    min-width: 240px;
+    text-align: center;
+    color: #fff;
+  }
+  .pausebox h2 {
+    margin: 0;
+    font-style: italic;
+    font-size: 34px;
+    letter-spacing: 0.1em;
+  }
+  .pausebox p {
+    margin: 0 0 6px;
+    font-size: 13px;
+  }
+  .go.small {
+    font-size: 20px;
+    padding: 10px 20px;
+  }
+  .ghost {
+    background: transparent;
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+    border-radius: 8px;
+    padding: 10px 16px;
+    font: inherit;
+    cursor: pointer;
   }
 </style>
