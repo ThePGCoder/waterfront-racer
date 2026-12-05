@@ -155,6 +155,7 @@ export class Game {
     for (const m of [this.playerMesh, ...(this.aiMeshes ?? [])]) if (m) repair(m);
     this.skids?.clear();
     this._dying = false;
+    this.notice = null;
     if (this.playerMesh) this.playerMesh.position.y = 0;
     // player in PLAYER_SLOT, AI fill the others in livery order
     const order = [0, 1, 2, 3, 4, 5];
@@ -610,8 +611,7 @@ export class Game {
     const lapsLeft = this.laps - this.lapsDone.player;
     if (!this._fuelWarned && !this.pitStop && P.fuel < perLap * Math.min(1.1, lapsLeft)) {
       this._fuelWarned = true;
-      this.message = 'LOW FUEL — BOX THIS LAP';
-      this.msgTimer = 3;
+      this.notice = { text: 'LOW FUEL · BOX THIS LAP', id: (this.notice?.id ?? 0) + 1 };
     }
   }
 
@@ -916,6 +916,7 @@ export class Game {
       pit: this.pitStop ? { left: Math.max(0, this.pitStop.total - this.pitStop.t), total: this.pitStop.total, tyres: this.pitStop.tyres, repair: this.pitStop.repair } : null,
       pitCount: this.pitCount,
       paused: !!this.paused,
+      notice: this.notice ?? null,
       fps: Math.round(this.fpsInfo?.fps ?? 0),
       layout: this.T.key,
       lapTime: this.state === 'countdown' ? 0 : this.raceTime - this.lapStart,

@@ -407,6 +407,11 @@
       {/each}
     </div>
   {/if}
+  {#if hud.notice}
+    {#key hud.notice.id}
+      <div class="notice" role="status">{hud.notice.text}</div>
+    {/key}
+  {/if}
   {#if hud.message}
     <div class="message">{hud.message}</div>
   {/if}
@@ -2006,5 +2011,55 @@
   }
   .dim.small {
     font-size: 12px;
+  }
+  /* small warnings (low fuel): centred, outlined glow, fades out */
+  .notice {
+    position: fixed;
+    top: 34%;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px 16px;
+    border: 2px solid #ffb02e;
+    border-radius: 8px;
+    color: #ffd27a;
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    white-space: nowrap;
+    background: rgba(8, 18, 38, 0.35);
+    text-shadow: 0 0 8px rgba(255, 176, 46, 0.9), 0 0 18px rgba(255, 120, 20, 0.6);
+    box-shadow: 0 0 12px rgba(255, 176, 46, 0.65), inset 0 0 10px rgba(255, 176, 46, 0.35);
+    pointer-events: none;
+    animation: notice-fade 4s ease-out forwards;
+    z-index: 4;
+  }
+  @keyframes notice-fade {
+    0% {
+      opacity: 0;
+      transform: translateX(-50%) scale(0.92);
+    }
+    8% {
+      opacity: 1;
+      transform: translateX(-50%) scale(1);
+    }
+    20%,
+    40% {
+      box-shadow: 0 0 18px rgba(255, 176, 46, 0.9), inset 0 0 12px rgba(255, 176, 46, 0.45);
+    }
+    30% {
+      box-shadow: 0 0 6px rgba(255, 176, 46, 0.4), inset 0 0 6px rgba(255, 176, 46, 0.2);
+    }
+    65% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+  @media (max-width: 700px) {
+    .notice {
+      font-size: 13px;
+      top: 30%;
+    }
   }
 </style>
