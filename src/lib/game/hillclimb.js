@@ -51,7 +51,7 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   const camera=new THREE.PerspectiveCamera(65,1,0.3,6500);
   scene.add(new THREE.HemisphereLight('#ffffff','#45583a',2));
   const sun=new THREE.DirectionalLight('#fff1d9',2.2);sun.position.set(-150,380,120);scene.add(sun);
-  const terrain=await loadTerrain();
+  const terrain=await loadTerrain({mapboxToken:opts.mapboxToken||''});
   const elev=(x,z)=>terrain.elevation(x,z) ?? 65;
   const gps=opts.waypoints||INITIAL_WAYPOINTS;
   const world=gps.map(([lon,lat])=>{const [x,z]=gpsToWorld(lon,lat);return new THREE.Vector3(x,0,z);});
@@ -212,10 +212,12 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
     const dt=clamp((now-last)/1000,0,0.05);last=now;
     const accel=keys.has('w')||keys.has('arrowup');
     const brake=keys.has('s')||keys.has('arrowdown');
-    const input={throttle:!finished&&accel?1:0,brake:finished||brake?1:0,steer:Number(keys.has('a')||keys.has('arrowleft'))-Number(keys.has('d')||keys.has('arrowright')),handbrake:keys.has(' ')};
-    player.update(dt,input);
+    const input={throttle:!finished&&accel?1:0,brake:finished||brake?1:0,steer:Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft')),handbrake:keys.has(' ')};
+    const steps=Math.max(1,Math.ceil(dt/(1/120)));
+    for(let i=0;i<steps;i++)player.update(dt/steps,input);
     speed=Math.abs(player.speed);
-    distance=player.idx*track.ds;
+    const i=player.idx, p0=path[i], t0=tangents[i];
+    distance=clamp(i*track.ds+(player.x-p0.x)*t0.x+(player.z-p0.z)*t0.z,0,roadLength);
     if(!finished){if(speed>0.5)run=true;if(run)elapsed+=dt;if(player.idx>=path.length-2&&run)finished=true;}
     const tangent=new THREE.Vector3(Math.sin(player.h),0,Math.cos(player.h));
     const grade=(roadHeight(Math.min(1,(distance+2)/roadLength))-roadHeight(Math.max(0,(distance-2)/roadLength)))/4;
@@ -223,7 +225,8 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
     const right=new THREE.Vector3(forward.z,0,-forward.x).normalize();
     const normal=new THREE.Vector3().crossVectors(forward,right).normalize();
     const desired=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,normal,forward));
-    car.position.set(player.x,roadHeight(distance/roadLength)-0.02*4.5+0.025,player.z);
+    const y=roadHeight(distance/roadLength)-0.02*4.5+0.025;
+    car.position.set(player.x,frame===0?y:THREE.MathUtils.lerp(car.position.y,y,1-Math.exp(-dt*18)),player.z);
     if(frame===0)car.quaternion.copy(desired);else car.quaternion.slerp(desired,1-Math.exp(-dt*12));
     audio?.update(dt,{player:{speed:player.speed,throttle:player.throttle,boost:player.boost,slip:player.slip,scraping:player.scraping,hit:player.lastHit},ais:[],listener:{x:player.x,z:player.z,h:player.h}});
     // Chase camera follows actual player heading.
