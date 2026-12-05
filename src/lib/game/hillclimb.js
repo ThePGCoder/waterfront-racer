@@ -56,16 +56,32 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   const curve=new THREE.CatmullRomCurve3(world,false,'centripetal');
   const pointCount=520;
   const path=curve.getSpacedPoints(pointCount);
-  path.forEach(p=>p.y=elev(p.x,p.z)+0.9);
+  const rawHeights=path.map(p=>elev(p.x,p.z));
+  const heights=rawHeights.map((_,i)=>{
+    let sum=0,w=0;
+    for(let k=-8;k<=8;k++){const weight=9-Math.abs(k);sum+=rawHeights[clamp(i+k,0,path.length-1)]*weight;w+=weight;}
+    return sum/w+0.28;
+  });
+  function roadHeight(t){const u=clamp(t,0,1)*(path.length-1),i=Math.floor(u);return THREE.MathUtils.lerp(heights[i],heights[Math.min(i+1,heights.length-1)],u-i);}
+  path.forEach((p,i)=>p.y=heights[i]);
   const midpoint=path[Math.floor(path.length/2)];
   const bound=750;
-  const resolution=160;
+  const resolution=300;
   const geom=new THREE.PlaneGeometry(bound*2,bound*2,resolution,resolution);
   geom.rotateX(-Math.PI/2);
   const pos=geom.attributes.position;
   for(let i=0;i<pos.count;i++){
     const x=pos.getX(i)+midpoint.x,z=pos.getZ(i)+midpoint.z;
-    pos.setXYZ(i,x,elev(x,z)-0.3,z);
+    let y=elev(x,z)-0.3;
+    let nearest=Infinity, h=y;
+    for(let j=0;j<path.length-1;j++){
+      const a=path[j],b=path[j+1],dx=b.x-a.x,dz=b.z-a.z;
+      const u=clamp(((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1),0,1);
+      const d=Math.hypot(x-a.x-u*dx,z-a.z-u*dz);
+      if(d<nearest){nearest=d;h=THREE.MathUtils.lerp(a.y,b.y,u);}
+    }
+    if(nearest<16){const blend=THREE.MathUtils.smoothstep(nearest,9,16);y=THREE.MathUtils.lerp(Math.min(y,h-0.55),y,blend);}
+    pos.setXYZ(i,x,y,z);
   }
   geom.computeVertexNormals();
   const terrainMesh=new THREE.Mesh(geom,new THREE.MeshStandardMaterial({color:'#607d45',roughness:1,wireframe:!!opts.wireframe,side:THREE.DoubleSide}));
@@ -76,7 +92,7 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
     const tx=b.x-a.x,tz=b.z-a.z,d=Math.hypot(tx,tz)||1,nx=-tz/d,nz=tx/d;
     for(const s of [-1,1]){
       const x=p.x+nx*halfWidth*s,z=p.z+nz*halfWidth*s;
-      verts.push(x,elev(x,z)+0.28,z);uvs.push(s===-1?0:1,i/12);
+      verts.push(x,p.y-0.02*halfWidth,z);uvs.push(s===-1?0:1,i/12);
     }
     if(i<path.length-1){const j=i*2;ind.push(j,j+2,j+1,j+1,j+2,j+3);}
   }
@@ -93,9 +109,7 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
     const t=clamp(distance/roadLengthForMarks,0,1);
     const p=curve.getPointAt(t), f=curve.getTangentAt(t).normalize();
     const nx=-f.z,nz=f.x;
-    const left=elev(p.x-nx*halfWidth,p.z-nz*halfWidth);
-    const right=elev(p.x+nx*halfWidth,p.z+nz*halfWidth);
-    return new THREE.Vector3(p.x+nx*offset,left+(right-left)*(offset+halfWidth)/(2*halfWidth)+0.28,p.z+nz*offset);
+    return new THREE.Vector3(p.x+nx*offset,roadHeight(t)-0.02*halfWidth,p.z+nz*offset);
   }
   for(let start=0;start<roadLengthForMarks;start+=9){
     const end=Math.min(start+3,roadLengthForMarks);
