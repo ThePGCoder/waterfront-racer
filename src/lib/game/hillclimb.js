@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { GEO } from '$lib/game/geodata.js';
 import { loadTerrain } from '$lib/game/terrain.js';
 import { makeCar, loadCarModels } from '$lib/game/carmodels.js';
-import { LIVERIES } from '$lib/game/car.js';
+import { AudioEngine } from '$lib/game/audio.js';
+import { PlayerCar, LIVERIES } from '$lib/game/car.js';
 
 const RAD = Math.PI / 180;
 const mLat = 111132;
@@ -160,14 +161,23 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   const livery=LIVERIES.find(v=>v.model===(opts.model||'m3'))||LIVERIES[0];
   const car=makeCar(livery);
   scene.add(car);
+  const tangents=path.map((p,i)=>path[Math.min(i+1,path.length-1)].clone().sub(path[Math.max(i-1,0)]).setY(0).normalize());
+  const normals=tangents.map(t=>new THREE.Vector3(-t.z,0,t.x));
+  function nearest(x,z,lo=0,hi=path.length-1){let best=lo,d=Infinity;for(let i=lo;i<=hi;i++){const q=(x-path[i].x)**2+(z-path[i].z)**2;if(q<d){d=q;best=i;}}return best;}
+  const track={samples:path,tangents,normals,ds:roadLengthForMarks/(path.length-1),nearestGlobal:(x,z)=>nearest(x,z),nearestLocal:(x,z,i,n)=>nearest(x,z,Math.max(0,i-n),Math.min(path.length-1,i+n)),lateral:(x,z,i)=>(x-path[i].x)*normals[i].x+(z-path[i].z)*normals[i].z};
+  const player=new PlayerCar(track,livery.model||'m3');
+  let audio=null;
+  function startAudio(){try{if(!audio)audio=new AudioEngine(livery.model||'m3',[]);audio.resume();}catch(e){console.warn('Hillclimb audio',e);}}
+  function place(){const p=surfaceAt(2,2.15),t=tangents[0];player.place(p.x,p.z,Math.atan2(t.x,t.z));player.speed=0;player.dist=0;}
+  place();
   let distance=2,speed=0,steer=0,finished=false,elapsed=0,run=false;
   let free=false,camYaw=0;
   const keys=new Set();
-  function down(e){const k=e.key.toLowerCase();if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();keys.add(k);if(k==='c')free=!free;if(k==='r')reset();}
+  function down(e){startAudio();const k=e.key.toLowerCase();if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();keys.add(k);if(k==='c')free=!free;if(k==='r')reset();}
   function up(e){keys.delete(e.key.toLowerCase());}
-  function blur(){keys.clear();}
+  function blur(){keys.clear();audio?.ac?.suspend();}
   window.addEventListener('keydown',down);window.addEventListener('keyup',up);window.addEventListener('blur',blur);
-  function reset(){distance=2;speed=0;elapsed=0;run=false;finished=false;onUpdate?.({speed:0,elapsed:0,progress:0,finished:false});}
+  function reset(){place();distance=2;speed=0;elapsed=0;run=false;finished=false;onUpdate?.({speed:0,elapsed:0,progress:0,finished:false});}
   const roadLength=curve.getLength();
   let frame=0,last=performance.now(),raf=0,disposed=false;
   function animate(now){
@@ -175,31 +185,21 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
     const dt=clamp((now-last)/1000,0,0.05);last=now;
     const accel=keys.has('w')||keys.has('arrowup');
     const brake=keys.has('s')||keys.has('arrowdown');
-    steer+=(Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'))-steer)*Math.min(1,dt*8);
-    if(!finished){
-      speed=clamp(speed+(accel?12*dt:0)-(brake?20*dt:0)-1.8*dt,0,55);
-      if(keys.has(' '))speed=Math.max(0,speed-30*dt);
-      distance=Math.min(roadLength,distance+speed*dt*Math.max(0.32,1-Math.abs(steer)*0.07));
-      if(speed>0.5)run=true;
-      if(run)elapsed+=dt;
-      if(distance>=roadLength){finished=true;speed=0;}
-    }
-    const t=clamp(distance/roadLength,0,0.999999);
-    const p=curve.getPointAt(t), tangent=curve.getTangentAt(t).normalize();
-    const lane=2.15;
-    const centre=surfaceAt(distance,lane);
-    const ahead=surfaceAt(Math.min(roadLength,distance+1.3),lane);
-    const behind=surfaceAt(Math.max(0,distance-1.3),lane);
-    const forward=ahead.sub(behind).normalize();
-    const across=surfaceAt(distance,lane-0.8).sub(surfaceAt(distance,lane+0.8)).normalize();
-    const normal=new THREE.Vector3().crossVectors(forward,across).normalize();
-    const right=new THREE.Vector3().crossVectors(normal,forward).normalize();
-    const basis=new THREE.Matrix4().makeBasis(right,normal,forward);
-    const desired=new THREE.Quaternion().setFromRotationMatrix(basis);
-    car.position.copy(centre).addScaledVector(normal,0.025);
-    if(frame===0)car.quaternion.copy(desired);
-    else car.quaternion.slerp(desired,1-Math.exp(-dt*12));
-    // guide-line prototype: car stays on course; this is NOT the final tyre-physics integration.
+    const input={throttle:!finished&&accel?1:0,brake:finished||brake?1:0,steer:Number(keys.has('a')||keys.has('arrowleft'))-Number(keys.has('d')||keys.has('arrowright')),handbrake:keys.has(' ')};
+    player.update(dt,input);
+    speed=Math.abs(player.speed);
+    distance=player.idx*track.ds;
+    if(!finished){if(speed>0.5)run=true;if(run)elapsed+=dt;if(player.idx>=path.length-2&&run)finished=true;}
+    const tangent=new THREE.Vector3(Math.sin(player.h),0,Math.cos(player.h));
+    const grade=(roadHeight(Math.min(1,(distance+2)/roadLength))-roadHeight(Math.max(0,(distance-2)/roadLength)))/4;
+    const forward=tangent.clone().setY(grade*tangent.dot(tangents[player.idx])).normalize();
+    const right=new THREE.Vector3(forward.z,0,-forward.x).normalize();
+    const normal=new THREE.Vector3().crossVectors(forward,right).normalize();
+    const desired=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,normal,forward));
+    car.position.set(player.x,roadHeight(distance/roadLength)-0.02*4.5+0.025,player.z);
+    if(frame===0)car.quaternion.copy(desired);else car.quaternion.slerp(desired,1-Math.exp(-dt*12));
+    audio?.update(dt,{player:{speed:player.speed,throttle:player.throttle,boost:player.boost,slip:player.slip,scraping:player.scraping,hit:player.lastHit},ais:[],listener:{x:player.x,z:player.z,h:player.h}});
+    // Chase camera follows actual player heading.
     const back=new THREE.Vector3(-tangent.x*16,8,-tangent.z*16);
     const target=car.position.clone().add(free?new THREE.Vector3(0,48,46):back);
     camera.position.lerp(target,Math.min(1,dt*5));
@@ -216,6 +216,6 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
     setTrees(v){trees.visible=v;stems.visible=v;},
     setWireframe(v){terrainMesh.material.wireframe=v;terrainMesh.material.needsUpdate=true;},
     setMarkers(v){marker1.visible=v;marker2.visible=v;startLine.visible=v;finishLine.visible=v;},
-    dispose(){disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();for(const obj of [geom,roadGeo,markingGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
+    dispose(){audio?.close();disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();for(const obj of [geom,roadGeo,markingGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
   };
 }
