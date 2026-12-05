@@ -100,12 +100,13 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   cityGeo.setAttribute('uv',new THREE.Float32BufferAttribute(cu,2));cityGeo.computeVertexNormals();
   const city=new THREE.Mesh(cityGeo,new THREE.MeshStandardMaterial({map:satelliteTexture,color:satelliteTexture?'#ffffff':'#667b65',roughness:1}));scene.add(city);
   let historical=null;
+  if(opts.historicalUrl)setHistorical(opts.historicalUrl);
   function setHistorical(file){
     if(historical){scene.remove(historical);historical.geometry.dispose();historical.material.map.dispose();historical.material.dispose();historical=null;}
     if(!file)return;
-    const url=URL.createObjectURL(file);
+    const url=typeof file==='string'?file:URL.createObjectURL(file);
     new THREE.TextureLoader().load(url,tex=>{
-      URL.revokeObjectURL(url);tex.colorSpace=THREE.SRGBColorSpace;
+      (typeof file!=='string'&&URL.revokeObjectURL(url));tex.colorSpace=THREE.SRGBColorSpace;
       const g=geom.clone(),p=g.attributes.position,uv=[];
       // Invert the same approximate photo-to-GPS transform used by the traced road.
       for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i);const lx=cr*x-sr*z+GEO.t[0],lz=sr*x+cr*z+GEO.t[1];const lon=GEO.origin.lon+lx/mLon,lat=GEO.origin.lat-lz/mLat;const X=(lon-startGps[0])*mLon,Y=(startGps[1]-lat)*mLat;const u=(a*X+b*Y)/(a*a+b*b)+photoStart[0],v=(-b*X+a*Y)/(a*a+b*b)+photoStart[1];uv.push(u/1500,1-v/(1500*tex.image.height/tex.image.width));p.setY(i,p.getY(i)+0.12);}
@@ -113,7 +114,7 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
       const mat=new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide,transparent:true});
       mat.onBeforeCompile=s=>{s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>','#include <map_fragment>\n if(vMapUv.x<0.0 || vMapUv.x>1.0 || vMapUv.y<0.0 || vMapUv.y>1.0) discard;');};
       historical=new THREE.Mesh(g,mat);scene.add(historical);
-    },undefined,()=>URL.revokeObjectURL(url));
+    },undefined,()=>(typeof file!=='string'&&URL.revokeObjectURL(url)));
   }
   const verts=[],uvs=[],ind=[],halfWidth=4.5;
   for(let i=0;i<path.length;i++){
@@ -198,7 +199,12 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   function place(){const p=surfaceAt(2,2.15),t=tangents[0];player.place(p.x,p.z,Math.atan2(t.x,t.z));player.speed=0;player.dist=0;}
   place();
   let distance=2,speed=0,steer=0,finished=false,elapsed=0,run=false;
-  let free=false,camYaw=0;
+  let free=false,camYaw=0,zoom=1,pitch=0.45,drag=null;
+  function wheel(e){e.preventDefault();zoom=clamp(zoom*Math.exp(e.deltaY*0.001),0.35,12);}
+  function pointerDown(e){drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);}
+  function pointerMove(e){if(!drag)return;camYaw-=(e.clientX-drag[0])*0.008;pitch=clamp(pitch+(e.clientY-drag[1])*0.006,0.12,1.5);drag=[e.clientX,e.clientY];}
+  function pointerUp(){drag=null;}
+  canvas.addEventListener('wheel',wheel,{passive:false});canvas.addEventListener('pointerdown',pointerDown);canvas.addEventListener('pointermove',pointerMove);canvas.addEventListener('pointerup',pointerUp);canvas.addEventListener('pointercancel',pointerUp);
   const keys=new Set();
   function down(e){startAudio();const k=e.key.toLowerCase();if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();keys.add(k);if(k==='c')free=!free;if(k==='r')reset();}
   function up(e){keys.delete(e.key.toLowerCase());}
@@ -230,8 +236,9 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
     if(frame===0)car.quaternion.copy(desired);else car.quaternion.slerp(desired,1-Math.exp(-dt*12));
     audio?.update(dt,{player:{speed:player.speed,throttle:player.throttle,boost:player.boost,slip:player.slip,scraping:player.scraping,hit:player.lastHit},ais:[],listener:{x:player.x,z:player.z,h:player.h}});
     // Chase camera follows actual player heading.
-    const back=new THREE.Vector3(-tangent.x*16,8,-tangent.z*16);
-    const target=car.position.clone().add(free?new THREE.Vector3(0,48,46):back);
+    const angle=(free?0:Math.atan2(tangent.x,tangent.z)+Math.PI)+camYaw;
+    const radius=(free?100:18)*zoom;
+    const target=car.position.clone().add(new THREE.Vector3(Math.sin(angle)*Math.cos(pitch)*radius,Math.sin(pitch)*radius+2,Math.cos(angle)*Math.cos(pitch)*radius));
     camera.position.lerp(target,Math.min(1,dt*5));
     camera.lookAt(car.position.x,car.position.y+1.4,car.position.z);
     renderer.render(scene,camera);
@@ -244,10 +251,13 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   return {
     reset,
     setHistorical,
+    setLandscape(v){city.visible=v;},
+    setSatellite(v){for(const mesh of [city,terrainMesh]){mesh.material.map=v?satelliteTexture:null;mesh.material.color.set(v&&satelliteTexture?'#ffffff':'#667b65');mesh.material.needsUpdate=true;}},
+    setHistoricalVisible(v){if(historical)historical.visible=v;},
     setRoad(v){road.visible=v;},
     setTrees(v){trees.visible=v;stems.visible=v;},
     setWireframe(v){terrainMesh.material.wireframe=v;terrainMesh.material.needsUpdate=true;},
     setMarkers(v){marker1.visible=v;marker2.visible=v;startLine.visible=v;finishLine.visible=v;},
-    dispose(){audio?.close();disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();satelliteTexture?.dispose();cityGeo.dispose();for(const obj of [geom,roadGeo,markingGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
+    dispose(){canvas.removeEventListener('wheel',wheel);canvas.removeEventListener('pointerdown',pointerDown);canvas.removeEventListener('pointermove',pointerMove);canvas.removeEventListener('pointerup',pointerUp);canvas.removeEventListener('pointercancel',pointerUp);audio?.close();disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();satelliteTexture?.dispose();cityGeo.dispose();for(const obj of [geom,roadGeo,markingGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
   };
 }
