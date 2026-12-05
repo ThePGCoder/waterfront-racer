@@ -19,14 +19,15 @@ export function gpsToWorld(lon, lat) {
 // These hand-placed waypoints are deliberately approximate. DO NOT treat them as
 // surveyed Alexandra Road or official start/finish coordinates.
 // Editor permits replacement once the Retrolens mosaic is georeferenced.
-export const INITIAL_WAYPOINTS = [
-  [174.79015,-41.30540],[174.79032,-41.30485],[174.79105,-41.30430],
-  [174.79155,-41.30376],[174.79138,-41.30320],[174.79104,-41.30270],
-  [174.79135,-41.30220],[174.79210,-41.30180],[174.79274,-41.30145],
-  [174.79305,-41.30082],[174.79267,-41.30020],[174.79240,-41.29962],
-  [174.79283,-41.29906],[174.79338,-41.29850],[174.79366,-41.29790],
-  [174.79355,-41.29725]
-];
+// Digitised from the approved mosaic (1500px reference), similarity-aligned
+// to the previous approximate GPS endpoints. Not yet georeferenced.
+const PHOTO_TRACE = [[1388,591],[1371,585],[1351,593],[1332,605],[1305,611],[1274,610],[1252,613],[1232,630],[1212,641],[1190,638],[1168,620],[1148,606],[1129,604],[1106,617],[1084,622],[1055,619],[1025,616],[1000,608],[977,600],[951,586],[930,579],[910,586],[885,597],[857,601],[835,596],[810,582],[785,577],[760,570],[735,559],[710,549],[685,540],[662,530],[642,515],[623,503],[607,507],[591,514],[576,507],[560,490],[542,476],[520,467],[495,459],[470,450],[445,443],[425,431],[410,411],[391,396],[368,381],[344,365],[320,348],[298,328],[279,306],[256,283],[230,260],[204,241],[174,225]];
+const photoStart=PHOTO_TRACE[0],photoEnd=PHOTO_TRACE.at(-1);
+const startGps=[174.79015,-41.30540],endGps=[174.79355,-41.29725];
+const px=photoEnd[0]-photoStart[0],py=photoEnd[1]-photoStart[1];
+const gx=(endGps[0]-startGps[0])*mLon,gy=(startGps[1]-endGps[1])*mLat;
+const den=px*px+py*py, a=(gx*px+gy*py)/den,b=(gy*px-gx*py)/den;
+export const INITIAL_WAYPOINTS=PHOTO_TRACE.map(([x,y])=>{const u=x-photoStart[0],v=y-photoStart[1];return [startGps[0]+(a*u-b*v)/mLon,startGps[1]-(b*u+a*v)/mLat];});
 const clamp = (a, lo, hi) => Math.max(lo, Math.min(hi, a));
 function seeded(n) { return (Math.sin(n*127.1+13.2)*43758.5453)%1; }
 function random(n) { const x=seeded(n);return x<0?x+1:x; }
@@ -151,6 +152,8 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   trees.count=count;stems.count=count;scene.add(trees,stems);
   trees.visible=opts.trees!==false;stems.visible=opts.trees!==false;
   const start=path[0],finish=path[path.length-1];
+  function timingLine(d,color){const a=surfaceAt(d,-4.5),b=surfaceAt(d,4.5);const mesh=new THREE.Mesh(new THREE.BoxGeometry(a.distanceTo(b),0.035,0.32),new THREE.MeshBasicMaterial({color}));mesh.position.copy(a.clone().add(b).multiplyScalar(0.5));mesh.position.y+=0.06;mesh.rotation.y=-Math.atan2(b.z-a.z,b.x-a.x);scene.add(mesh);return mesh;}
+  const startLine=timingLine(0,0x39e58a),finishLine=timingLine(roadLengthForMarks,0xff514a);
   const marker1=sign(scene,start,'PROVISIONAL START');
   const marker2=sign(scene,finish,'PROVISIONAL FINISH');
   await loadCarModels();
@@ -212,7 +215,7 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
     reset,
     setTrees(v){trees.visible=v;stems.visible=v;},
     setWireframe(v){terrainMesh.material.wireframe=v;terrainMesh.material.needsUpdate=true;},
-    setMarkers(v){marker1.visible=v;marker2.visible=v;},
+    setMarkers(v){marker1.visible=v;marker2.visible=v;startLine.visible=v;finishLine.visible=v;},
     dispose(){disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();for(const obj of [geom,roadGeo,markingGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
   };
 }
