@@ -82,8 +82,9 @@ export class DamageFX {
     if ((this.cool.get(car) ?? 0) > 0) return;
     this.cool.set(car, 0.4);
     if (speed < 4) return;
-    // ~0.03 for a 10 m/s knock, ~0.4 at 30 m/s, a 40 m/s smash nearly writes it off
-    ud.damage = Math.min(1, ud.damage + (speed - 3) ** 2 * 0.0006);
+    // the dents below are as deep as before; the damage that costs power builds slower:
+    // a 10 m/s knock adds ~1%, 20 m/s ~6%, a 30 m/s hit ~17%, a 40 m/s smash ~33%
+    if (speed >= 6) ud.damage = Math.min(1, ud.damage + (speed - 5) ** 2 * 0.00028);
     // dent: work in the car's local frame
     car.updateMatrixWorld();
     const inv = new THREE.Matrix4().copy(car.matrixWorld).invert();
@@ -138,7 +139,7 @@ export class DamageFX {
     for (const [car, t] of this.cool) this.cool.set(car, t - dt);
     for (const car of cars) {
       const dmg = car.userData.damage ?? 0;
-      if (dmg < 0.45) continue;
+      if (dmg < 0.35) continue;
       // engine bay: front of the car, just above the bonnet
       const hl = car.userData.halfL ?? 2.2;
       _p.set((Math.random() - 0.5) * 0.8, 0.95, hl - 0.9 + (Math.random() - 0.5) * 0.6).applyMatrix4(car.matrixWorld);

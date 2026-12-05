@@ -228,6 +228,18 @@ export class Game {
     this._ku = (e) => this.keys.delete(e.key.toLowerCase());
     window.addEventListener('keydown', this._kd);
     window.addEventListener('keyup', this._ku);
+    // sound off when the window or tab loses focus; back on when it returns (unless paused)
+    this._blur = () => {
+      this.keys.clear(); // don't keep accelerating with a key 'held' in another window
+      this.audio?.ac.suspend();
+    };
+    this._focus = () => {
+      if (!this.paused && !this.free.on && document.visibilityState === 'visible') this.audio?.resume();
+    };
+    this._vis = () => (document.hidden ? this._blur() : this._focus());
+    window.addEventListener('blur', this._blur);
+    window.addEventListener('focus', this._focus);
+    document.addEventListener('visibilitychange', this._vis);
 
     // drag (any mouse button) to orbit, wheel to zoom, double-click to recentre
     const L = this.look;
@@ -991,6 +1003,9 @@ export class Game {
     window.removeEventListener('resize', this._resize);
     window.removeEventListener('keydown', this._kd);
     window.removeEventListener('keyup', this._ku);
+    window.removeEventListener('blur', this._blur);
+    window.removeEventListener('focus', this._focus);
+    document.removeEventListener('visibilitychange', this._vis);
     const c = this.canvas;
     c.removeEventListener('pointerdown', this._pd);
     c.removeEventListener('pointermove', this._pm);

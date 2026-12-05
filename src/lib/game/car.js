@@ -1,5 +1,5 @@
 // src/lib/game/car.js  [codebase: waterfront-racer]
-// Group A touring cars (fictional makes): Bavaria S14 Sport, Kanto Thunder R, Dagenham Cyclone RS.
+// Group A-style touring cars, named by engine: 2.3 L four, 2.6 L twin-turbo six, 2.0 L turbo four.
 // Bodies are extruded side profiles; liveries are painted on canvases that map
 // onto the body sides. Also: per-model handling + the player physics.
 import * as THREE from 'three';
@@ -12,8 +12,8 @@ import { TRACK_WIDTH } from './track.js';
 // ---------------------------------------------------------------------------
 export const MODELS = {
   m3: {
-    name: 'Bavaria S14 Sport',
-    blurb: '2.3 L S14 four · ~300 hp · light and nimble, screams to 8,500 rpm',
+    name: '2.3 L Four',
+    blurb: 'Rear-wheel drive · ~300 hp · light and nimble, revs to 8,800 rpm',
     width: 1.78,
     cabinWidth: 1.42,
     wheelR: 0.31,
@@ -42,8 +42,8 @@ export const MODELS = {
     sound: 'm3'
   },
   skyline: {
-    name: 'Kanto Thunder R',
-    blurb: '2.6 L RB26DETT twin-turbo six · ~600 hp · all-wheel drive',
+    name: '2.6 L Twin-Turbo Six',
+    blurb: 'All-wheel drive · ~600 hp · huge traction out of corners',
     width: 1.8,
     cabinWidth: 1.44,
     wheelR: 0.32,
@@ -71,8 +71,8 @@ export const MODELS = {
     sound: 'skyline'
   },
   sierra: {
-    name: 'Dagenham Cyclone RS',
-    blurb: '2.0 L YB turbo four · ~550 hp · big boost, big lag, loves to slide',
+    name: '2.0 L Turbo Four',
+    blurb: 'Rear-wheel drive · ~550 hp · big boost, big lag, loves to slide',
     width: 1.8,
     cabinWidth: 1.44,
     wheelR: 0.32,
@@ -130,12 +130,12 @@ for (const [id, m] of Object.entries(MODELS)) {
 // Liveries
 // ---------------------------------------------------------------------------
 export const LIVERIES = [
-  { id: 'm3-1', model: 'm3', name: 'Bavaria Works #1', number: '1', paint: 'sony', top: '#f6f6f6' },
-  { id: 'skyline-1', model: 'skyline', name: 'Kanto Racing #1', number: '1', paint: 'nissan', top: '#d71920' },
-  { id: 'sierra-05', model: 'sierra', name: 'Petrolux Cyclone #05', number: '05', paint: 'mobil', top: '#f6f6f6' },
-  { id: 'm3-2', model: 'm3', name: 'Bavaria Works #2', number: '2', paint: 'sony', top: '#f6f6f6' },
-  { id: 'skyline-2', model: 'skyline', name: 'Kanto Racing #2', number: '2', paint: 'nissan', top: '#d71920' },
-  { id: 'sierra-6', model: 'sierra', name: 'Starfuel Cyclone #6', number: '6', paint: 'texaco', top: '#1a1a1a' }
+  { id: 'm3-1', model: 'm3', name: 'White #1', number: '1', paint: 'sony', top: '#f6f6f6' },
+  { id: 'skyline-1', model: 'skyline', name: 'Red #1', number: '1', paint: 'nissan', top: '#d71920' },
+  { id: 'sierra-05', model: 'sierra', name: 'White #05', number: '05', paint: 'mobil', top: '#f6f6f6' },
+  { id: 'm3-2', model: 'm3', name: 'White #2', number: '2', paint: 'sony', top: '#f6f6f6' },
+  { id: 'skyline-2', model: 'skyline', name: 'Red #2', number: '2', paint: 'nissan', top: '#d71920' },
+  { id: 'sierra-6', model: 'sierra', name: 'Black #6', number: '6', paint: 'texaco', top: '#1a1a1a' }
 ];
 
 const S = 220; // canvas px per metre
@@ -216,7 +216,7 @@ export function paintSide(model, livery, mirror, glb = false) {
       text('HI-FI', -0.28, 0.43, 0.12, '#d6202a', { italic: true, maxW: 1.0 });
       numberBox(-1.0, 0.7, 0.38, '#ffffff', '#111');
       text('Petrolux', rw - 0.55, 0.62, 0.11, '#0b3c9e', { font: 'Arial', weight: '700' });
-      text('Bavaria Motorsport', fw + 0.15, 0.55, 0.07, '#333', { font: 'Arial', weight: '700' });
+      text('Motorsport', fw + 0.15, 0.55, 0.07, '#333', { font: 'Arial', weight: '700' });
       text('TREADLINE', rw + 0.05, 0.3, 0.07, '#d7000f', { font: 'Arial', weight: '700' });
       break;
     }
@@ -239,8 +239,7 @@ export function paintSide(model, livery, mirror, glb = false) {
       rect(-3, 0.2, 3, 0.4, '#1d3f94'); // blue sill band
       rect(-3, 0.42, 3, 0.455, '#d71920'); // red pinstripe
       // "Petrolux" with a red x
-      text('Petrol', -0.5, 0.7, 0.28, '#0b3c9e', { maxW: 1.0 });
-      text('ux', 0.14, 0.7, 0.28, '#d71920', { maxW: 0.4 });
+      text('Petrolux', -0.32, 0.7, 0.28, '#0b3c9e', { maxW: 1.4 });
       // 05 panel on the front of the door
       {
         const x = 0.62;
@@ -263,7 +262,7 @@ export function paintSide(model, livery, mirror, glb = false) {
       text('STARFUEL', -0.3, 0.72, 0.2, '#d71920', { maxW: 1.4 });
       numberBox(0.62, 0.72, 0.28, '#ffffff', '#111');
       text('CYCLONE WORKS', -0.3, 0.36, 0.08, '#ffffff', { font: 'Arial', weight: '700' });
-      text('Dagenham', rw - 0.3, 0.72, 0.12, '#1d3f94', { font: 'Georgia', weight: '700', italic: true });
+      text('RS', rw - 0.3, 0.72, 0.12, '#1d3f94', { font: 'Georgia', weight: '700', italic: true });
       break;
     }
   }

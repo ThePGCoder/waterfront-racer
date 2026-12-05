@@ -102,6 +102,9 @@ function splitTris(geo, keyOf) {
   return res;
 }
 
+// badge / emblem / model-script parts in the source models: left off so no maker's logo shows
+const BADGE = /emblem|^logo\d*$|^badge$/i;
+
 function prepare(id, src, scene) {
   scene.updateMatrixWorld(true);
   const meshes = [];
@@ -131,6 +134,7 @@ function prepare(id, src, scene) {
     const M = new THREE.Matrix4().multiplyMatrices(N, o.matrixWorld);
     if (src.paint.includes(mat.name)) paint.push(bake(o.geometry, M));
     else if (src.wheel.includes(mat.name)) wheelParts.push({ geo: bakeKeep(o.geometry, M), material: mat, tyre: mat.name === src.tyre });
+    else if (BADGE.test(mat.name)) continue; // makers' badges and model scripts left off entirely
     else rest.push({ geo: bakeKeep(o.geometry, M), material: mat });
   }
 
