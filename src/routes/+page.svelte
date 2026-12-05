@@ -126,19 +126,23 @@
     try {
       const { created_at, ...row } = entry;
       void created_at;
-      rank = await fb.submitScore(row);
-      shared = rank != null;
+      const res = await fb.submitScore(row);
+      if (res?.saved) {
+        shared = true;
+        rank = res.rank; // null if the board can't be counted yet; worked out locally below
+        if (res.rank == null) err = fb.lastError;
+      }
     } catch (e) {
-      console.warn('could not save to the shared leaderboard', e);
-      err = /offline|did not answer/i.test(e.message) ? 'no connection to Firebase' : e.code ?? e.message;
+      err = e.message;
     }
     if (rank == null) rank = 1 + localBoard().filter((e) => e.layout === entry.layout && e.laps === entry.laps && e.time_ms < entry.time_ms).length;
-    submitted = { rank, shared, error: shared ? null : err };
+    submitted = { rank, shared, error: err || null };
     saving = false;
   }
 
   // ---------------- visitor log ----------------
   let visits = $state(null);
+  let visitErr = $state('');
   async function logVisit() {
     if (!fb.enabled) return;
     try {
@@ -153,6 +157,7 @@
       visits = await fb.logVisit(first, count);
     } catch (e) {
       console.warn('visitor counter unavailable', e);
+      visitErr = e.message;
     }
   }
 
@@ -483,7 +488,8 @@
       <p>Race {fmt(hud.raceTime)} · best lap {fmt(hud.bestLap)} · {hud.laps} {hud.laps === 1 ? 'lap' : 'laps'}</p>
       {#if submitted}
         <p><b>#{submitted.rank}</b> {submitted.shared ? 'on the all-time leaderboard' : 'on this device'}</p>
-        {#if submitted.error}<p class="dim small">Saved on this device. The shared leaderboard didn't answer ({submitted.error}).</p>{/if}
+        {#if submitted.error && !submitted.shared}<p class="dim small">Saved on this device only. Firebase: {submitted.error}</p>{/if}
+        {#if submitted.error && submitted.shared}<p class="dim small">Saved to the all-time board (rank shown is this device's: {submitted.error})</p>{/if}
       {:else}
         <form class="initials" onsubmit={(e) => (e.preventDefault(), submitScore())}>
           <label for="ini">Your initials</label>
@@ -723,7 +729,7 @@
           {/each}
         </div>
         {#if board.shared === false}
-          <p class="note">Showing times saved on this device. The shared board turns on once the site's database is connected.</p>
+          <p class="note">Showing times saved on this device. {fb.enabled ? 'Firebase: ' + (fb.lastError || 'not reachable') : 'Firebase isn\'t set up on this build (no VITE_FIREBASE_* values).'}</p>
         {/if}
         <table class="board">
           <thead><tr><th>#</th><th>Driver</th><th>Time</th><th>Car</th><th>Year</th><th>Date</th></tr></thead>
@@ -773,7 +779,7 @@
       {#if visits}
         <span>Visitors: {visits.unique.toLocaleString('en-NZ')} · visits {visits.total.toLocaleString('en-NZ')} · today {visits.today.toLocaleString('en-NZ')}</span>
       {/if}
-      <span>Leaderboard: {fb.enabled ? (visits ? 'online' : 'Firebase not reachable') : 'saved on this device'}</span>
+      <span>Leaderboard: {fb.enabled ? (visits ? 'online' : 'Firebase not reachable' + (visitErr ? ' (' + visitErr + ')' : '')) : 'saved on this device (Firebase not set up in this build)'}</span>
       <span>© thePGCoder</span>
     </footer>
   </div>
@@ -953,7 +959,8 @@
     --orange: #f26b1d;
     position: fixed;
     inset: 0;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     background: #0b1424;
     color: #fff;
     display: flex;
@@ -961,6 +968,9 @@
     align-items: center;
     padding: 0 0 28px;
     gap: 20px;
+  }
+  .menu > * {
+    flex-shrink: 0; /* the menu scrolls; sections keep their natural height */
   }
   .hero {
     position: relative;
@@ -1062,7 +1072,7 @@
   }
   .hero.short {
     min-height: 0;
-    background: linear-gradient(180deg, rgba(8, 18, 38, 0.85), rgba(8, 18, 38, 0.95)), url('/menu/hero-touring.jpg') center 62% / cover no-repeat;
+    background: #08122a;
   }
   .herotext {
     padding: 30px 48px 0;
@@ -1172,6 +1182,7 @@
     flex-direction: column;
     gap: 8px;
     flex: 1 1 340px;
+    min-width: 0;
   }
   .card {
     text-align: left;
@@ -1193,6 +1204,9 @@
   }
   .preview {
     flex: 1 1 420px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
     min-height: 260px;
     height: 300px;
     border-radius: 10px;
@@ -1482,7 +1496,21 @@
     color: #ffb27d;
   }
   .credits .made {
-    font-size: 22px;
+    font-size: 20px;
+    line-height: 1.4;
+  }
+  @media (max-width: 700px) {
+    .panel h2 {
+      font-size: 28px;
+      margin-bottom: 4px;
+    }
+    .credits .made {
+      font-size: 17px;
+    }
+    .credits ul,
+    .credits .dim {
+      font-size: 13px;
+    }
   }
   .fb {
     display: inline-flex;
@@ -1495,11 +1523,26 @@
     border-radius: 8px;
     font-weight: 700;
   }
+  .credits {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 760px;
+  }
+  .credits p {
+    margin: 0;
+  }
+  .credits h3 {
+    margin: 12px 0 0;
+  }
   .credits ul {
     margin: 0;
     padding-left: 18px;
-    line-height: 1.7;
+    line-height: 1.55;
     font-size: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
   .foot {
     display: flex;
@@ -1680,7 +1723,34 @@
       padding: 0 10px;
     }
     .hero {
-      min-height: 480px;
+      min-height: 0;
+      background:
+        linear-gradient(180deg, rgba(8, 18, 38, 0.85) 0%, rgba(8, 18, 38, 0.55) 45%, rgba(8, 18, 38, 0.92) 100%),
+        url('/menu/hero-touring.jpg') center 62% / cover no-repeat;
+    }
+    .hero h1 {
+      font-size: 56px;
+      margin-top: 2px;
+    }
+    .eyebrow {
+      font-size: 12px;
+      letter-spacing: 0.3em;
+    }
+    .tagline {
+      font-size: 12px;
+      letter-spacing: 0.22em;
+      margin: 8px 0 12px;
+    }
+    .facts {
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 20px;
+      padding: 0 20px 18px;
+    }
+    .facts div,
+    .facts div:first-child {
+      border-left: 3px solid var(--orange);
+      padding: 0 0 0 10px;
     }
     .pill {
       font-size: 11px;

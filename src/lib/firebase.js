@@ -42,7 +42,13 @@ export let status = enabled ? 'connecting' : 'not set up';
 export async function topScores(layout, laps) {
   if (!db) return null;
   const q = query(collection(db, 'leaderboard'), where('layout', '==', layout), where('laps', '==', laps), orderBy('time_ms'), limit(20));
-  const snap = await timeout(getDocs(q));
+  let snap;
+  try {
+    snap = await timeout(getDocs(q));
+  } catch (e) {
+    lastError = why(e);
+    throw Object.assign(new Error(lastError), { code: e?.code });
+  }
   status = 'online';
   return snap.docs.map((d) => {
     const r = d.data();
@@ -50,15 +56,41 @@ export async function topScores(layout, laps) {
   });
 }
 
-/** save a time; resolves to its rank on that board */
+export let lastError = '';
+const why = (e) => {
+  const c = e?.code ?? '';
+  if (c.includes('permission-denied')) return 'permission denied: publish firestore.rules in the Firebase console';
+  if (c.includes('failed-precondition')) return 'missing index: add the leaderboard index (layout, laps, time_ms)';
+  if (c.includes('not-found')) return 'no Firestore database: create one in the Firebase console';
+  if (c.includes('invalid-argument') || c.includes('api-key')) return 'Firebase settings in .env / Vercel look wrong';
+  if (/offline|did not answer|unavailable/i.test(e?.message ?? '') || c.includes('unavailable')) return 'no connection to Firestore: does the database exist? are the Vercel env values set and redeployed?';
+  return (c || e?.message || String(e)).toString();
+};
+
+/**
+ * Save a time. Resolves to { saved, rank }: rank may be null when the board can't be counted yet
+ * (e.g. the index is still building), but the time is saved all the same. Throws only if the save fails.
+ */
 export async function submitScore({ initials, time_ms, layout, laps, car, year }) {
   if (!db) return null;
-  await timeout(addDoc(collection(db, 'leaderboard'), { initials, time_ms, layout, laps, car, year, created_at: serverTimestamp() }));
-  status = 'online';
-  const faster = await timeout(getCountFromServer(
-    query(collection(db, 'leaderboard'), where('layout', '==', layout), where('laps', '==', laps), where('time_ms', '<', time_ms))
-  ));
-  return faster.data().count + 1;
+  try {
+    await timeout(addDoc(collection(db, 'leaderboard'), { initials, time_ms, layout, laps, car, year, created_at: serverTimestamp() }));
+    status = 'online';
+  } catch (e) {
+    lastError = why(e);
+    console.warn('leaderboard save failed:', lastError, e);
+    throw Object.assign(new Error(lastError), { code: e?.code });
+  }
+  try {
+    const faster = await timeout(
+      getCountFromServer(query(collection(db, 'leaderboard'), where('layout', '==', layout), where('laps', '==', laps), where('time_ms', '<', time_ms)))
+    );
+    return { saved: true, rank: faster.data().count + 1 };
+  } catch (e) {
+    lastError = why(e);
+    console.warn('saved, but could not work out the rank:', lastError, e);
+    return { saved: true, rank: null };
+  }
 }
 
 /**
@@ -79,7 +111,8 @@ export async function logVisit(first, count = true) {
     status = 'online';
   } catch (e) {
     status = 'offline';
-    throw e;
+    lastError = why(e);
+    throw Object.assign(new Error(lastError), { code: e?.code });
   }
   return { total: a.data()?.total ?? 0, unique: a.data()?.unique ?? 0, today: t.data()?.total ?? 0 };
 }
