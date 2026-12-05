@@ -509,15 +509,7 @@
     <header class="hero" class:short={page !== 'race'}>
       <nav class="topbar">
         <button class="logo" onclick={() => (page = 'race')} aria-label="Wellington Street Races — home">
-          <svg class="flag" viewBox="0 0 64 40" aria-hidden="true">
-            <path d="M4 34 L18 6 L60 6 L46 34 Z" fill="none" stroke="#fff" stroke-width="3" />
-            <path d="M21 9h6l-3 6h-6zM33 9h6l-3 6h-6zM45 9h6l-3 6h-6zM27 15h6l-3 6h-6zM39 15h6l-3 6h-6zM51 15h6l-3 6h-6zM18 21h6l-3 6h-6zM30 21h6l-3 6h-6zM42 21h6l-3 6h-6zM24 27h6l-3 6h-6zM36 27h6l-3 6h-6z" fill="#fff" />
-          </svg>
-          <svg class="wordmark" viewBox="0 0 380 100" aria-hidden="true">
-            <text x="6" y="44" class="wm-top" textLength="366" lengthAdjust="spacingAndGlyphs">WELLINGTON</text>
-            <text x="100" y="77" class="wm-bot" textLength="272" lengthAdjust="spacingAndGlyphs">STREET RACES</text>
-            <path d="M44 96 C 140 84, 260 78, 376 82 L 376 85 C 262 83, 150 88, 44 96 Z" fill="#f26b1d" />
-          </svg>
+          <img class="wordmark" src="/menu/logo.png" alt="" width="382" height="84" />
         </button>
         <div class="navlinks">
           {#each [['race', 'Race'], ['controls', 'Controls'], ['leaderboard', 'Leaderboard'], ['credits', 'Credits']] as [id, label]}
@@ -1009,7 +1001,7 @@
     flex: none;
   }
   .wordmark {
-    width: 260px;
+    width: 300px;
     height: auto;
     display: block;
   }
