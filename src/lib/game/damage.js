@@ -44,18 +44,40 @@ export class DamageFX {
   }
 
   /**
+   * Sparks at `point`: a burst thrown back along -`inward` (unit, world), scaled by `speed` m/s.
+   * `slide` (m/s) adds sparks streaming along `along` (unit) for metal scraping on metal.
+   */
+  sparks(point, inward, speed, slide = 0, along = null) {
+    const n = Math.min(90, Math.floor(speed * 2.5 + slide * 1.6));
+    const _v = new THREE.Vector3();
+    for (let k = 0; k < n; k++) {
+      const s = 3 + Math.random() * (speed * 0.35 + slide * 0.3);
+      _v.set(-inward.x + (Math.random() - 0.5) * 1.6, 0.3 + Math.random() * 1.3, -inward.z + (Math.random() - 0.5) * 1.6);
+      if (along && slide > 0) _v.addScaledVector(along, (Math.random() * 0.8 + 0.4) * Math.min(2, slide / 8));
+      _v.normalize().multiplyScalar(s);
+      const hot = Math.random() < 0.45;
+      this.fire.emit(
+        point.x + (Math.random() - 0.5) * 0.3,
+        0.25 + Math.random() * 0.55,
+        point.z + (Math.random() - 0.5) * 0.3,
+        _v.clone(),
+        hot ? 0.15 : 0.22,
+        0.18 + Math.random() * 0.4,
+        hot ? 0xfff4d6 : Math.random() < 0.5 ? 0xffc04a : 0xff8a2a,
+        0.95,
+        9.8
+      );
+    }
+  }
+
+  /**
    * An impact on `car` at world point `point`, pushing the body in along `inward` (world, unit),
    * closing speed `speed` m/s.
    */
   hit(car, point, inward, speed) {
     if (speed < 2.5 || !car.userData.panels) return;
     const ud = car.userData;
-    // sparks
-    const n = Math.min(40, Math.floor(speed * 1.5));
-    for (let k = 0; k < n; k++) {
-      const v = new THREE.Vector3(-inward.x + (Math.random() - 0.5) * 1.4, 0.4 + Math.random() * 1.2, -inward.z + (Math.random() - 0.5) * 1.4).multiplyScalar(2 + Math.random() * speed * 0.25);
-      this.fire.emit(point.x, 0.3 + Math.random() * 0.4, point.z, v, 0.18, 0.25 + Math.random() * 0.3, 0xffd27a, 0.6, 9.8);
-    }
+    this.sparks(point, inward, speed);
     // scraping along a wall throws sparks every frame but only counts as one impact
     if ((this.cool.get(car) ?? 0) > 0) return;
     this.cool.set(car, 0.4);
@@ -176,6 +198,8 @@ class ParticlePool {
     this.mat = new THREE.ShaderMaterial({
       uniforms: { uScale: { value: 600 } },
       vertexShader: `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
         attribute float size; attribute float alpha; attribute vec3 color;
         varying float vA; varying vec3 vC;
         uniform float uScale;
@@ -184,10 +208,13 @@ class ParticlePool {
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = size * uScale / max(0.5, -mv.z);
           gl_Position = projectionMatrix * mv;
+          #include <logdepthbuf_vertex>
         }`,
       fragmentShader: `
+        #include <logdepthbuf_pars_fragment>
         varying float vA; varying vec3 vC;
         void main() {
+          #include <logdepthbuf_fragment>
           vec2 d = gl_PointCoord - 0.5;
           float r = length(d) * 2.0;
           float a = vA * smoothstep(1.0, 0.2, r);

@@ -76,6 +76,13 @@ export class Game {
     this.world = world;
     this.water = world.water;
     this.sky = world.sky;
+    // grey the sky dome to the day's weather
+    const su = world.sky?.material?.uniforms;
+    if (su && this.condKey !== 'fine') {
+      const w = new THREE.Color(this.cond.sky);
+      const k = this.condKey === 'overcast' ? 0.75 : 0.9;
+      for (const key of ['top', 'horizon', 'bottom']) su[key]?.value?.lerp?.(w, k);
+    }
     this.sceneryStart = world.sceneryStart;
     this.sceneryEnd = world.sceneryEnd;
 
@@ -669,6 +676,18 @@ export class Game {
         const avx = Math.sin(ai.h) * ai.v;
         const avz = Math.cos(ai.h) * ai.v;
         const rel = (P.vx - avx) * nx + (P.vz - avz) * nz;
+        // sparks on every contact: a burst for a hit, a stream while panels rub side by side
+        const tx = -nz;
+        const tz = nx;
+        const slide = Math.abs((P.vx - avx) * tx + (P.vz - avz) * tz);
+        const hitSpeed = Math.max(0, -rel);
+        this._sparkT = (this._sparkT ?? 0) - dt;
+        if ((hitSpeed > 1.2 || slide > 3) && this._sparkT <= 0) {
+          this._sparkT = 0.05;
+          const mid = new THREE.Vector3((P.x + ai.x) / 2, 0.5, (P.z + ai.z) / 2);
+          const sgn = Math.sign((P.vx - avx) * tx + (P.vz - avz) * tz) || 1;
+          this.fx.sparks(mid, new THREE.Vector3(-nx, 0, -nz), hitSpeed, slide * 0.5, new THREE.Vector3(-tx * sgn, 0, -tz * sgn));
+        }
         if (rel < 0) {
           P.vx -= nx * rel;
           P.vz -= nz * rel;
