@@ -1,0 +1,166 @@
+// Alexandra Road hillclimb experimental scene.
+// Existing Waterfront Racer terrain loaders and car model are reused.
+// The centreline is a PROVISIONAL guide, not an officially surveyed road or timing course.
+import * as THREE from 'three';
+import { GEO } from '$lib/game/geodata.js';
+import { loadTerrain } from '$lib/game/terrain.js';
+import { makeCar, loadCarModels } from '$lib/game/carmodels.js';
+import { LIVERIES } from '$lib/game/car.js';
+
+const RAD = Math.PI / 180;
+const mLat = 111132;
+const mLon = 111320 * Math.cos(GEO.origin.lat * RAD);
+const cr = Math.cos(GEO.rot), sr = Math.sin(GEO.rot);
+export function gpsToWorld(lon, lat) {
+  const a = (lon - GEO.origin.lon) * mLon - GEO.t[0];
+  const b = (GEO.origin.lat - lat) * mLat - GEO.t[1];
+  return [cr * a + sr * b, -sr * a + cr * b];
+}
+// These hand-placed waypoints are deliberately approximate. DO NOT treat them as
+// surveyed Alexandra Road or official start/finish coordinates.
+// Editor permits replacement once the Retrolens mosaic is georeferenced.
+export const INITIAL_WAYPOINTS = [
+  [174.79015,-41.30540],[174.79032,-41.30485],[174.79105,-41.30430],
+  [174.79155,-41.30376],[174.79138,-41.30320],[174.79104,-41.30270],
+  [174.79135,-41.30220],[174.79210,-41.30180],[174.79274,-41.30145],
+  [174.79305,-41.30082],[174.79267,-41.30020],[174.79240,-41.29962],
+  [174.79283,-41.29906],[174.79338,-41.29850],[174.79366,-41.29790],
+  [174.79355,-41.29725]
+];
+const clamp = (a, lo, hi) => Math.max(lo, Math.min(hi, a));
+function seeded(n) { return (Math.sin(n*127.1+13.2)*43758.5453)%1; }
+function random(n) { const x=seeded(n);return x<0?x+1:x; }
+function sign(scene, position, label) {
+  const canvas=document.createElement('canvas'); canvas.width=512;canvas.height=128;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='#151b20';ctx.fillRect(0,0,512,128);
+  ctx.strokeStyle='#edc761';ctx.lineWidth=7;ctx.strokeRect(3,3,506,122);
+  ctx.font='bold 47px Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#fff';ctx.fillText(label,256,66);
+  const t=new THREE.CanvasTexture(canvas);t.colorSpace=THREE.SRGBColorSpace;
+  const mesh=new THREE.Mesh(new THREE.PlaneGeometry(12,3),new THREE.MeshBasicMaterial({map:t,side:THREE.DoubleSide}));
+  mesh.position.copy(position).add(new THREE.Vector3(0,5,0));scene.add(mesh);return mesh;
+}
+export async function createHillclimb(canvas, onUpdate, opts={}) {
+  const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.65));
+  renderer.setClearColor('#a3c5cf');
+  renderer.shadowMap.enabled=true;
+  const scene=new THREE.Scene(); scene.background=new THREE.Color('#a3c5cf');
+  scene.fog=new THREE.Fog('#a3c5cf',600,3100);
+  const camera=new THREE.PerspectiveCamera(65,1,0.3,6500);
+  scene.add(new THREE.HemisphereLight('#ffffff','#45583a',2));
+  const sun=new THREE.DirectionalLight('#fff1d9',2.2);sun.position.set(-150,380,120);scene.add(sun);
+  const terrain=await loadTerrain();
+  const elev=(x,z)=>terrain.elevation(x,z) ?? 65;
+  const gps=opts.waypoints||INITIAL_WAYPOINTS;
+  const world=gps.map(([lon,lat])=>{const [x,z]=gpsToWorld(lon,lat);return new THREE.Vector3(x,0,z);});
+  const curve=new THREE.CatmullRomCurve3(world,false,'centripetal');
+  const pointCount=520;
+  const path=curve.getSpacedPoints(pointCount);
+  path.forEach(p=>p.y=elev(p.x,p.z)+0.9);
+  const midpoint=path[Math.floor(path.length/2)];
+  const bound=750;
+  const resolution=160;
+  const geom=new THREE.PlaneGeometry(bound*2,bound*2,resolution,resolution);
+  geom.rotateX(-Math.PI/2);
+  const pos=geom.attributes.position;
+  for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i)+midpoint.x,z=pos.getZ(i)+midpoint.z;
+    pos.setXYZ(i,x,elev(x,z)-0.3,z);
+  }
+  geom.computeVertexNormals();
+  const terrainMesh=new THREE.Mesh(geom,new THREE.MeshStandardMaterial({color:'#607d45',roughness:1,wireframe:!!opts.wireframe,side:THREE.DoubleSide}));
+  scene.add(terrainMesh);
+  const verts=[],uvs=[],ind=[],halfWidth=3.7;
+  for(let i=0;i<path.length;i++){
+    const p=path[i],a=path[Math.max(i-1,0)],b=path[Math.min(i+1,path.length-1)];
+    const tx=b.x-a.x,tz=b.z-a.z,d=Math.hypot(tx,tz)||1,nx=-tz/d,nz=tx/d;
+    for(const s of [-1,1]){
+      const x=p.x+nx*halfWidth*s,z=p.z+nz*halfWidth*s;
+      verts.push(x,elev(x,z)+0.28,z);uvs.push(s===-1?0:1,i/12);
+    }
+    if(i<path.length-1){const j=i*2;ind.push(j,j+2,j+1,j+1,j+2,j+3);}
+  }
+  const roadGeo=new THREE.BufferGeometry();
+  roadGeo.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
+  roadGeo.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+  roadGeo.setIndex(ind);roadGeo.computeVertexNormals();
+  const road=new THREE.Mesh(roadGeo,new THREE.MeshStandardMaterial({color:'#43474a',roughness:0.96,side:THREE.DoubleSide}));
+  scene.add(road);
+  // Preview vegetation only. Retrolens-derived planting comes after image calibration.
+  const treeGeo=new THREE.ConeGeometry(2.7,12,7);
+  treeGeo.translate(0,6,0);
+  const trunks=new THREE.CylinderGeometry(0.42,0.55,2.8,5);trunks.translate(0,1.4,0);
+  const treeMat=new THREE.MeshStandardMaterial({color:'#254b2c',roughness:1});
+  const trunkMat=new THREE.MeshStandardMaterial({color:'#554331',roughness:1});
+  const trees=new THREE.InstancedMesh(treeGeo,treeMat,1800);
+  const stems=new THREE.InstancedMesh(trunks,trunkMat,1800);
+  const dummy=new THREE.Object3D();let count=0;
+  for(let i=0;i<4200&&count<1800;i++){
+    const x=midpoint.x+(random(i*6+7)-0.5)*bound*2.0;
+    const z=midpoint.z+(random(i*6+9)-0.5)*bound*2.0;
+    let d2=Infinity;
+    for(let k=0;k<path.length;k+=4){const dx=x-path[k].x,dz=z-path[k].z;d2=Math.min(d2,dx*dx+dz*dz);}
+    if(d2<180 || random(i*6+17)<0.53)continue;
+    const y=elev(x,z);
+    const size=0.6+random(i*6+18)*1.6;
+    dummy.position.set(x,y,z);dummy.scale.set(size,size,size);dummy.rotation.set(0,random(i*6+19)*6.28,0);dummy.updateMatrix();trees.setMatrixAt(count,dummy.matrix);
+    dummy.scale.set(size,size,size);dummy.updateMatrix();stems.setMatrixAt(count,dummy.matrix);count++;
+  }
+  trees.count=count;stems.count=count;scene.add(trees,stems);
+  trees.visible=opts.trees!==false;stems.visible=opts.trees!==false;
+  const start=path[0],finish=path[path.length-1];
+  const marker1=sign(scene,start,'PROVISIONAL START');
+  const marker2=sign(scene,finish,'PROVISIONAL FINISH');
+  await loadCarModels();
+  const livery=LIVERIES.find(v=>v.model===(opts.model||'m3'))||LIVERIES[0];
+  const car=makeCar(livery);
+  scene.add(car);
+  let distance=2,speed=0,steer=0,finished=false,elapsed=0,run=false;
+  let free=false,camYaw=0;
+  const keys=new Set();
+  function down(e){const k=e.key.toLowerCase();if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();keys.add(k);if(k==='c')free=!free;if(k==='r')reset();}
+  function up(e){keys.delete(e.key.toLowerCase());}
+  function blur(){keys.clear();}
+  window.addEventListener('keydown',down);window.addEventListener('keyup',up);window.addEventListener('blur',blur);
+  function reset(){distance=2;speed=0;elapsed=0;run=false;finished=false;onUpdate?.({speed:0,elapsed:0,progress:0,finished:false});}
+  const roadLength=curve.getLength();
+  let frame=0,last=performance.now(),raf=0,disposed=false;
+  function animate(now){
+    if(disposed)return;
+    const dt=clamp((now-last)/1000,0,0.05);last=now;
+    const accel=keys.has('w')||keys.has('arrowup');
+    const brake=keys.has('s')||keys.has('arrowdown');
+    steer+=(Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'))-steer)*Math.min(1,dt*8);
+    if(!finished){
+      speed=clamp(speed+(accel?12*dt:0)-(brake?20*dt:0)-1.8*dt,0,55);
+      if(keys.has(' '))speed=Math.max(0,speed-30*dt);
+      distance=Math.min(roadLength,distance+speed*dt*Math.max(0.32,1-Math.abs(steer)*0.07));
+      if(speed>0.5)run=true;
+      if(run)elapsed+=dt;
+      if(distance>=roadLength){finished=true;speed=0;}
+    }
+    const t=clamp(distance/roadLength,0,0.999999);
+    const p=curve.getPointAt(t), tangent=curve.getTangentAt(t).normalize();
+    const ground=elev(p.x,p.z);
+    car.position.set(p.x,ground+0.45,p.z);
+    car.rotation.set(0,Math.atan2(tangent.x,tangent.z),0);
+    // guide-line prototype: car stays on course; this is NOT the final tyre-physics integration.
+    const back=new THREE.Vector3(-tangent.x*16,8,-tangent.z*16);
+    const target=car.position.clone().add(free?new THREE.Vector3(0,48,46):back);
+    camera.position.lerp(target,Math.min(1,dt*5));
+    camera.lookAt(car.position.x,car.position.y+1.4,car.position.z);
+    renderer.render(scene,camera);
+    if(++frame%8===0)onUpdate?.({speed:Math.round(speed*3.6),elapsed,progress:distance/roadLength*100,finished,length:Math.round(roadLength),source:terrain.status.source,trees:count});
+    raf=requestAnimationFrame(animate);
+  }
+  function resize(){const w=canvas.clientWidth||800,h=canvas.clientHeight||600;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
+  const observer=new ResizeObserver(resize);observer.observe(canvas);resize();
+  raf=requestAnimationFrame(animate);
+  return {
+    reset,
+    setTrees(v){trees.visible=v;stems.visible=v;},
+    setWireframe(v){terrainMesh.material.wireframe=v;terrainMesh.material.needsUpdate=true;},
+    setMarkers(v){marker1.visible=v;marker2.visible=v;},
+    dispose(){disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();for(const obj of [geom,roadGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
+  };
+}
