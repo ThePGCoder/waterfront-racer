@@ -7,14 +7,19 @@
   let hud=$state({speed:0,elapsed:0,progress:0,finished:false,length:0,trees:0,source:'loading'});
   let road=$state(true), trees=$state(true),wire=$state(false),markers=$state(true);
   let error=$state('');
-  onMount(()=>{
-    let cancelled=false;
-    createHillclimb(canvas,(h)=>hud=h,{trees}).then(result=>{
+  let token=$state(''), remember=$state(true), started=$state(false), cancelled=false;
+  onMount(()=>{try{token=localStorage.getItem('hillclimb-mapbox-token')||'';}catch{}return ()=>{cancelled=true;scene?.dispose();};});
+  function launch(useToken=true){
+    if(started)return;
+    const key=useToken?token.trim():'';
+    if(key&&!key.startsWith('pk.')){error='Enter a public Mapbox token beginning with pk.';return;}
+    try{if(remember&&key)localStorage.setItem('hillclimb-mapbox-token',key);else localStorage.removeItem('hillclimb-mapbox-token');}catch{}
+    started=true;error='';
+    createHillclimb(canvas,(h)=>hud=h,{trees,mapboxToken:key}).then(result=>{
       if(cancelled){result.dispose();return;}
       scene=result;status='Experimental road and 3D terrain ready';
-    }).catch(e=>{error=e?.message||String(e);status='Unable to load hillclimb';});
-    return ()=>{cancelled=true;scene?.dispose();};
-  });
+    }).catch(e=>{error=e?.message||String(e);status='Unable to load hillclimb';started=false;});
+  }
   const clock=(n)=>{const m=Math.floor(n/60);return m+':'+(n%60).toFixed(2).padStart(5,'0');};
 </script>
 <svelte:head>
@@ -23,6 +28,7 @@
 </svelte:head>
 <div class="hill">
   <canvas bind:this={canvas}></canvas>
+  {#if !started}<div class="token-overlay"><section><h2>Alexandra Road Hillclimb</h2><p>Enter your public Mapbox access token to load satellite imagery and terrain.</p><input type="password" placeholder="pk.…" bind:value={token}/><label><input type="checkbox" bind:checked={remember}/> Remember on this browser</label>{#if error}<p class="error">{error}</p>{/if}<button onclick={()=>launch(true)}>Start game</button> <button onclick={()=>launch(false)}>Continue without entering a token</button></section></div>{/if}
   <header>
     <a href="/">← Waterfront Racer</a>
     <div><strong>ALEXANDRA ROAD</strong><small>HILLCLIMB · DEVELOPMENT PREVIEW</small></div>
@@ -61,4 +67,5 @@ button{border:1px solid #eac366;background:#252a28;color:#fff;border-radius:6px;
 .panel{position:absolute;right:16px;bottom:20px;width:285px;max-width:calc(100vw - 40px);padding:17px;border:1px solid #6a7b7d;background:#101920ec;border-radius:12px;font-size:12px;line-height:1.5}
 .panel strong{font-size:15px}.panel label{display:block;margin:9px 0}.panel input{accent-color:#eac366}.status{color:#a5e7b0}.warning{color:#f5d38d}.error{color:#ffa3a3}.credits{opacity:.65}
 @media(max-width:650px){header{padding:10px}header a{font-size:10px}header strong{font-size:12px}header button{padding:7px}.hud{left:10px;top:65px;padding:8px 12px}.speed{font-size:32px}.panel{right:10px;bottom:10px;width:220px;padding:11px;font-size:10px}}
+.token-overlay{position:absolute;inset:0;z-index:20;background:#101718ef;display:grid;place-items:center}.token-overlay section{max-width:420px;padding:24px;background:#222c32;border-radius:12px}.token-overlay input[type=password]{width:100%;box-sizing:border-box;padding:12px;margin:8px 0}.token-overlay label{display:block;margin:12px 0}
 </style>
