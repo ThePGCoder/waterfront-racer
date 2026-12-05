@@ -165,15 +165,11 @@ export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] })
     return g.toNonIndexed ? g : g;
   };
   const bodyG = mergeGeometries([
-    part(0.13, 0.82, 0.15, -0.09, 0.41, 0, 0.26),
-    part(0.13, 0.82, 0.15, 0.09, 0.41, 0, 0.26),
-    part(0.17, 0.08, 0.26, -0.09, 0.04, 0.04, 0.12), // shoes
-    part(0.17, 0.08, 0.26, 0.09, 0.04, 0.04, 0.12),
-    part(0.36, 0.6, 0.21, 0, 1.12, 0, 1),
-    part(0.09, 0.58, 0.11, -0.235, 1.1, 0, 0.94, 0.06),
-    part(0.09, 0.58, 0.11, 0.235, 1.1, 0, 0.94, -0.06)
+    part(0.3, 0.86, 0.16, 0, 0.43, 0, 0.26), // legs
+    part(0.36, 0.6, 0.21, 0, 1.12, 0, 1), // torso
+    part(0.56, 0.52, 0.12, 0, 1.08, 0, 0.94) // arms
   ]);
-  const headG = new THREE.IcosahedronGeometry(0.11, 1);
+  const headG = new THREE.IcosahedronGeometry(0.11, 0);
   headG.scale(0.92, 1.08, 1);
   headG.translate(0, 1.56, 0);
   {
@@ -219,7 +215,7 @@ export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] })
     bodies.setColorAt(k, c.set(SHIRTS[Math.floor(rand() * SHIRTS.length)]));
     heads.setColorAt(k, c.set(SKIN[Math.floor(rand() * SKIN.length)]));
   });
-  bodies.castShadow = true;
+  bodies.castShadow = false; // thousands of them: shadows cost more than they show
   bodies.receiveShadow = true;
   // instanced meshes spread over the whole circuit: never frustum-cull them as one blob
   bodies.frustumCulled = false;

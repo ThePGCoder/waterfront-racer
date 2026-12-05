@@ -780,6 +780,8 @@ export class PlayerCar {
     const power = sp.turbo > 0 ? 0.4 + 0.6 * this.boost : 1;
 
     const health = 1 - (this.damage ?? 0) * 0.4; // crash damage costs power
+    const g = this.gripMul ?? 1; // track conditions × tyre wear
+    if (this.fuel !== undefined && this.fuel <= 0) input = { ...input, throttle: 0 }; // out of fuel: coasting
     if (input.throttle > 0) vf += sp.accel * power * health * input.throttle * (1 - Math.max(0, vf) / sp.vmax) * dt;
     if (input.brake > 0) {
       if (vf > 0.5) vf -= sp.brake * input.brake * dt;
@@ -794,11 +796,11 @@ export class PlayerCar {
     // RWD power oversteer: throttle mid-corner adds a bit of rotation
     const powerSlide = sp.oversteer * input.throttle * this.boost * Math.min(1, Math.abs(vf) / 30) * Math.abs(this.steer) * 2.2;
     yaw *= 1 + powerSlide;
-    const latLimit = ((input.handbrake ? sp.maxLat * 1.4 : sp.maxLat) * (1 + powerSlide * 0.6)) / Math.max(1, Math.abs(vf));
+    const latLimit = ((input.handbrake ? sp.maxLat * 1.4 : sp.maxLat) * g * (1 + powerSlide * 0.6)) / Math.max(1, Math.abs(vf));
     yaw = Math.max(-latLimit, Math.min(latLimit, yaw));
     this.h -= yaw * dt;
 
-    const grip = input.handbrake ? 1.8 : sp.grip * (1 - Math.min(0.6, powerSlide * 0.5));
+    const grip = input.handbrake ? 1.8 : sp.grip * g * (1 - Math.min(0.6, powerSlide * 0.5));
     vl *= Math.exp(-grip * dt);
     if (input.handbrake) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 6 * dt);
 

@@ -10,6 +10,7 @@ import { AudioEngine } from './audio.js';
 import { Track, layoutForYear, SAMPLES } from './track.js';
 import { DamageFX, makeDeformable, repair } from './damage.js';
 import { SkidMarks } from './skids.js';
+import { CONDITIONS, pickConditions, startFuel, buildPitBox, Rain, TANK, FUEL_PER_LAP_GP } from './race.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -24,8 +25,10 @@ export class Game {
    * opts: year, model, terrain, plus race settings from the Controls page —
    * layout (circuit key, else the one used that year), laps, damage, collisions, mirror, skids
    */
-  constructor(canvas, onHud, { year = 1990, model = 'm3', terrain = null, layout = null, laps = LAPS, damage = true, collisions = true, mirror = true, skids = true } = {}) {
-    this.opts = { damage, collisions, mirror, skids };
+  constructor(canvas, onHud, { year = 1990, model = 'm3', terrain = null, layout = null, laps = LAPS, damage = true, collisions = true, mirror = true, skids = true, conditions = 'random', quality = 'high' } = {}) {
+    this.opts = { damage, collisions, mirror, skids, quality };
+    this.condKey = pickConditions(conditions);
+    this.cond = CONDITIONS[this.condKey];
     this.laps = Math.max(1, Math.min(20, laps | 0 || LAPS));
     this.canvas = canvas;
     this.onHud = onHud;
@@ -42,22 +45,22 @@ export class Game {
     this.T = new Track(layout ?? layoutForYear(year));
 
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true }));
-    r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    r.setPixelRatio(Math.min(window.devicePixelRatio, quality === 'low' ? 1 : quality === 'medium' ? 1.25 : 2));
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 1.05;
+    r.toneMappingExposure = this.cond.exposure;
 
     const scene = (this.scene = new THREE.Scene());
-    scene.background = new THREE.Color('#a9c4d6');
+    scene.background = new THREE.Color(this.cond.sky);
     // aerial perspective: distant hills and the far side of the harbour fade into haze
-    scene.fog = new THREE.Fog('#c3d4de', 700, 26000);
+    scene.fog = new THREE.Fog(this.cond.fog, Math.min(700, this.cond.fogFar * 0.15), this.cond.fogFar);
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 45000);
 
-    scene.add(new THREE.HemisphereLight('#dce9f5', '#5f5a4c', 1.25));
-    const sun = (this.sun = new THREE.DirectionalLight('#fff1d8', 2.4));
+    scene.add((this.hemi = new THREE.HemisphereLight('#dce9f5', '#5f5a4c', this.cond.hemi)));
+    const sun = (this.sun = new THREE.DirectionalLight('#fff1d8', this.cond.sun));
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.setScalar(quality === 'low' ? 1024 : 2048);
     const sc = sun.shadow.camera;
     sc.left = sc.bottom = -90;
     sc.right = sc.top = 90;
@@ -92,7 +95,17 @@ export class Game {
     this.fx = new DamageFX(scene);
     this.skids = new SkidMarks(scene);
     // rear-view mirror: a second camera looking back from the cabin roof
-    this.mirrorCam = new THREE.PerspectiveCamera(42, 3.2, 0.5, 3000);
+    this.mirrorCam = new THREE.PerspectiveCamera(42, 3.2, 0.5, 900);
+    // the mirror is drawn into a small texture every other frame and pasted on as a HUD quad
+    this.mirrorRT = new THREE.WebGLRenderTarget(16, 16, { samples: 2 });
+    this.mirrorHud = new THREE.Scene();
+    this.mirrorQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: this.mirrorRT.texture, toneMapped: false }));
+    this.mirrorHud.add(this.mirrorQuad);
+    this.mirrorOrtho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.frame = 0;
+    // race day: pit box, rain
+    this.pit = buildPitBox(scene, this.T);
+    if (this.cond.rain > 0) this.rain = new Rain(scene, this.cond.rain);
     this.crowd = world.crowd;
 
     // ambient occlusion: contact shading under cars, at the foot of walls and buildings (O toggles)
@@ -119,7 +132,14 @@ export class Game {
 
     this.clock = new THREE.Clock();
     this.hudTimer = 0;
-    this._raf = requestAnimationFrame(this._loop);
+    // compile every shader before the first frame (no stutter as new things come into view)
+    this.ready = (r.compileAsync ? r.compileAsync(scene, this.camera) : Promise.resolve())
+      .catch(() => {})
+      .then(() => {
+        if (this._dead) return;
+        this.clock.getDelta();
+        this._raf = requestAnimationFrame(this._loop);
+      });
   }
 
   // ---------------------------------------------------------------- race ---
@@ -144,6 +164,24 @@ export class Game {
         })
     );
     for (const ai of this.ais) ai.update(0.0001, false, []);
+    // fuel and tyres
+    const P = this.player;
+    P.fuel = startFuel(this.laps, T.length);
+    P.tyres = [1, 1, 1, 1]; // FL FR RL RR
+    P.gripMul = this.cond.grip;
+    this.pitStop = null;
+    this.pitCount = 0;
+    this._fuelWarned = false;
+    this.ais.forEach((ai, k) => {
+      ai.tyre = 1;
+      ai.pace = Math.sqrt(this.cond.grip);
+      // long races: the AI stop once, around half distance (staggered)
+      ai.pitLap = this.laps >= 5 ? Math.max(2, Math.ceil(this.laps / 2) + (k % 3) - 1) : null;
+      ai.pitTimer = 0;
+      ai.pitted = false;
+      ai.speedCap = null;
+      ai.laneOverride = null;
+    });
 
     this.state = 'countdown';
     this.countdown = 4.2;
@@ -273,23 +311,36 @@ export class Game {
     const H = this.canvas.clientHeight;
     const mw = Math.round(Math.min(W * 0.3, 420));
     const mh = Math.round(mw / 3.2);
-    const top = 12;
-    const P = this.player;
-    const cam = this.mirrorCam;
-    const fx = Math.sin(P.h);
-    const fz = Math.cos(P.h);
-    cam.position.set(P.x + fx * 0.2, 1.35, P.z + fz * 0.2);
-    cam.lookAt(P.x - fx * 30, 0.9, P.z - fz * 30);
-    cam.aspect = mw / mh;
-    cam.updateProjectionMatrix();
-    this.playerMesh.visible = false;
-    r.setScissorTest(true);
-    r.setScissor((W - mw) / 2, H - top - mh, mw, mh);
+    const top = W < 700 ? 6 : 12;
+    // refresh the mirror image every other frame, at reduced resolution and without re-rendering shadows
+    if (this.frame++ % 2 === 0) {
+      const scale = this.opts.quality === 'high' ? 1 : 0.6;
+      const rw = Math.max(16, Math.round(mw * scale * r.getPixelRatio()));
+      const rh = Math.max(16, Math.round(mh * scale * r.getPixelRatio()));
+      if (this.mirrorRT.width !== rw || this.mirrorRT.height !== rh) this.mirrorRT.setSize(rw, rh);
+      const P = this.player;
+      const cam = this.mirrorCam;
+      const fx = Math.sin(P.h);
+      const fz = Math.cos(P.h);
+      cam.position.set(P.x + fx * 0.2, 1.35, P.z + fz * 0.2);
+      cam.lookAt(P.x - fx * 30, 0.9, P.z - fz * 30);
+      cam.aspect = mw / mh;
+      cam.updateProjectionMatrix();
+      this.playerMesh.visible = false;
+      const shadowAuto = r.shadowMap.autoUpdate;
+      r.shadowMap.autoUpdate = false;
+      r.setRenderTarget(this.mirrorRT);
+      r.render(this.scene, cam);
+      r.setRenderTarget(null);
+      r.shadowMap.autoUpdate = shadowAuto;
+      this.playerMesh.visible = true;
+    }
+    const auto = r.autoClear;
+    r.autoClear = false;
     r.setViewport((W - mw) / 2, H - top - mh, mw, mh);
-    r.render(this.scene, cam);
-    r.setScissorTest(false);
+    r.render(this.mirrorHud, this.mirrorOrtho);
     r.setViewport(0, 0, W, H);
-    this.playerMesh.visible = true;
+    r.autoClear = auto;
   }
 
   step(dt) {
@@ -312,8 +363,11 @@ export class Game {
     }
     if (this.msgTimer > 0 && (this.msgTimer -= dt) <= 0) this.message = '';
 
-    if (racing) this.player.update(dt, inp);
-    else {
+    if (racing) {
+      this._pitPlayer(dt, inp);
+      this.player.update(dt, inp);
+      this._wear(dt, inp);
+    } else {
       this.player.steer = inp.steer * 0.5;
       this.player.throttle = inp.throttle; // rev on the grid
     }
@@ -322,6 +376,7 @@ export class Game {
       { dist: this.player.dist, off: T.lateral(this.player.x, this.player.z, this.player.idx), v: this.player.speed },
       ...this.ais.map((a) => ({ dist: a.dist, off: a.off, v: a.v }))
     ];
+    if (racing) this._pitAI(dt);
     this.ais.forEach((ai, k) => ai.update(dt, racing, cars.filter((_, j) => j !== k + 1)));
     this._collisions(dt);
 
@@ -380,6 +435,7 @@ export class Game {
     this.fx.setViewport(this.renderer.domElement.height, this.camera.fov);
     this.fx.update(dt, [pm, ...this.aiMeshes]);
     if (this.crowd) this.crowd.time.value += dt;
+    this.rain?.update(dt, this.camera);
 
     this._updateCamera(dt);
     // shadows cover more ground when the camera is pulled back
@@ -414,6 +470,118 @@ export class Game {
     if (this.hudTimer <= 0) {
       this.hudTimer = 1 / 15;
       this._emitHud();
+    }
+  }
+
+  /** fuel burn and tyre wear for the player; grip follows the tyres and the weather */
+  _wear(dt, inp) {
+    const P = this.player;
+    const v = Math.abs(P.speed);
+    const burn = ((v * dt * FUEL_PER_LAP_GP) / 3180) * ((0.4 + 0.6 * inp.throttle) / 0.82) + 0.01 * dt;
+    P.fuel = Math.max(0, P.fuel - burn);
+    const c = this.cond.wear;
+    const base = 9.4e-6 * v * dt * c;
+    const sl = Math.min(P.slip ?? 0, 10) * 7e-4 * dt * c;
+    const left = P.steer > 0 ? 1.3 : 0.7; // the outside tyres work harder
+    const right = 2 - left;
+    const front = sl * (0.5 + Math.abs(P.steer) * 2);
+    const rear = sl * (0.5 + inp.throttle * 0.8 + (inp.handbrake ? 1.5 : 0));
+    const T = P.tyres;
+    T[0] = Math.max(0, T[0] - base - front * left);
+    T[1] = Math.max(0, T[1] - base - front * right);
+    T[2] = Math.max(0, T[2] - base - rear * left);
+    T[3] = Math.max(0, T[3] - base - rear * right);
+    const avg = (T[0] + T[1] + T[2] + T[3]) / 4;
+    P.gripMul = this.cond.grip * (0.8 + 0.2 * avg);
+    const perLap = (FUEL_PER_LAP_GP * this.T.length) / 3180;
+    const lapsLeft = this.laps - this.lapsDone.player;
+    if (!this._fuelWarned && !this.pitStop && P.fuel < perLap * Math.min(1.1, lapsLeft)) {
+      this._fuelWarned = true;
+      this.message = 'LOW FUEL — BOX THIS LAP';
+      this.msgTimer = 3;
+    }
+  }
+
+  /** player pit stop: stop inside the yellow box and the crew go to work */
+  _pitPlayer(dt, inp) {
+    const P = this.player;
+    const B = this.pit;
+    const L = this.T.length;
+    const d = ((P.dist % L) + L) % L;
+    const lat = this.T.lateral(P.x, P.z, P.idx) * B.side;
+    const inBox = d >= B.d0 && d <= B.d1 && lat >= B.lat0 - 0.6 && lat <= B.lat1 + 0.6;
+    const S = this.pitStop;
+    if (S) {
+      // hold the car while the crew work
+      inp.throttle = 0;
+      inp.brake = 1;
+      P.vx = P.vz = 0;
+      S.t += dt;
+      if (S.t >= S.total) {
+        P.fuel = Math.max(P.fuel, S.fuelTo);
+        if (S.tyres) P.tyres = [1, 1, 1, 1];
+        if (S.repair) {
+          repair(this.playerMesh);
+          P.damage = 0;
+        }
+        this.pitStop = null;
+        this._pitDone = true;
+        this._fuelWarned = false;
+        this.pitCount++;
+        this.message = 'GO GO GO!';
+        this.msgTimer = 1.4;
+      }
+      return;
+    }
+    if (!inBox) this._pitDone = false;
+    if (inBox && !this._pitDone && Math.abs(P.speed) < 1.5 && this.state === 'racing') {
+      const lapsLeft = Math.max(1, this.laps - this.lapsDone.player);
+      const want = Math.min(TANK, ((FUEL_PER_LAP_GP * L) / 3180) * lapsLeft * 1.15 + 3);
+      const fuelTime = Math.max(0, want - P.fuel) / 9; // 9% a second through the rig
+      const tyres = P.tyres.some((t) => t < 0.97);
+      const dmg = this.playerMesh.userData.damage ?? 0;
+      const total = 2.5 + Math.max(fuelTime, tyres ? 7 : 0) + (dmg > 0.05 ? 4 + dmg * 10 : 0);
+      this.pitStop = { t: 0, total, tyres, repair: dmg > 0.05, fuelTo: want };
+      this.message = '';
+      this.msgTimer = 0;
+    }
+  }
+
+  /** AI pit stops on long races: brake into the box, sit for the stop, rejoin */
+  _pitAI(dt) {
+    const B = this.pit;
+    const L = this.T.length;
+    const box = (B.d0 + B.d1) / 2;
+    for (const ai of this.ais) {
+      ai.tyre = Math.max(0.6, ai.tyre - (ai.v * dt * 0.07 * this.cond.wear) / L);
+      ai.pace = Math.sqrt(this.cond.grip) * (0.95 + 0.05 * ai.tyre);
+      if (ai.releaseAt != null && ai.dist > ai.releaseAt) {
+        ai.laneOverride = null;
+        ai.releaseAt = null;
+      }
+      if (!ai.pitLap || ai.pitted) continue;
+      const lap = Math.floor(ai.dist / L);
+      const d = ((ai.dist % L) + L) % L;
+      if (lap !== ai.pitLap - 1) continue;
+      const toBox = box - d;
+      if (ai.pitTimer > 0) {
+        ai.pitTimer -= dt;
+        ai.speedCap = 0;
+        ai.v = 0;
+        if (ai.pitTimer <= 0) {
+          ai.pitted = true;
+          ai.tyre = 1;
+          ai.speedCap = null;
+          ai.releaseAt = ai.dist + 120; // keep to the side until clear of the box
+        }
+      } else if (toBox > 0 && toBox < 320) {
+        ai.laneOverride = B.side * ((B.lat0 + B.lat1) / 2);
+        ai.speedCap = Math.sqrt(2 * 9 * Math.max(0, toBox - 1));
+        if (toBox < 2.5) {
+          ai.pitTimer = 15 + Math.random() * 7;
+          ai.v = 0;
+        }
+      }
     }
   }
 
@@ -604,6 +772,12 @@ export class Game {
       laps: this.laps,
       raceTime: this.raceTime,
       mirror: this.opts.mirror && !this.free.on && this.camMode !== 2,
+      fuel: this.player.fuel,
+      fuelPerLap: (FUEL_PER_LAP_GP * this.T.length) / 3180,
+      tyres: this.player.tyres,
+      conditions: `${this.cond.label} · ${this.cond.temp}`,
+      pit: this.pitStop ? { left: Math.max(0, this.pitStop.total - this.pitStop.t), total: this.pitStop.total, tyres: this.pitStop.tyres, repair: this.pitStop.repair } : null,
+      pitCount: this.pitCount,
       layout: this.T.key,
       lapTime: this.state === 'countdown' ? 0 : this.raceTime - this.lapStart,
       lastLap: this.lapTimes.at(-1) ?? null,
@@ -641,7 +815,9 @@ export class Game {
   }
 
   destroy() {
+    this._dead = true;
     cancelAnimationFrame(this._raf);
+    this.mirrorRT?.dispose();
     window.removeEventListener('resize', this._resize);
     window.removeEventListener('keydown', this._kd);
     window.removeEventListener('keyup', this._ku);

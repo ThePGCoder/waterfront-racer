@@ -6,6 +6,7 @@
   import { MODELS, LIVERIES } from '$lib/game/car.js';
   import { loadCarModels, makeCar } from '$lib/game/carmodels.js';
   import { loadTerrain } from '$lib/game/terrain.js';
+  import { CONDITIONS } from '$lib/game/race.js';
   import { YEARS, WINNERS, LAYOUTS, layoutForYear, Track } from '$lib/game/track.js';
 
   let canvas;
@@ -20,7 +21,7 @@
 
   // ---------------- menu pages, race settings (kept on this device) ----------------
   let page = $state('race'); // race | controls | leaderboard | credits
-  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto' };
+  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto', quality: 'auto', conditions: 'random' };
   let settings = $state({ ...DEFAULTS });
   try {
     Object.assign(settings, JSON.parse(localStorage.getItem('w500-settings') ?? '{}'));
@@ -270,18 +271,27 @@
     `Terrain: ${st.lidar ? 'LINZ LiDAR (CBD)' : 'no LiDAR'} · Hills: ${st.hills === 'ok' ? `${st.source} (${st.tiles} tiles)` : st.hills} · Satellite: ${st.satellite}${st.satellite === 'on' ? ' (© Mapbox © OpenStreetMap)' : ''}`;
   loadTerrain().then((t) => (terrainStatus = terrainText(t.status)));
 
+  let loading = $state('');
+  const tyreCol = (t) => (t > 0.7 ? '#3fb950' : t > 0.45 ? '#f2c744' : '#e5484d');
   async function startRace() {
+    loading = 'Loading cars…';
     await carsPromise;
+    loading = 'Building the circuit…';
+    await new Promise((r) => setTimeout(r, 30)); // let the loading screen paint first
     const terrain = await loadTerrain();
     stopPreview();
+    const quality = settings.quality === 'auto' ? (coarse ? 'medium' : 'high') : settings.quality;
     inMenu = false;
     hud = null;
     game?.destroy();
     game = new Game(canvas, (h) => {
       hud = h;
       drawMap(h.map);
-    }, { year, model, terrain, layout: layoutKey, laps: settings.laps, damage: settings.damage, collisions: settings.collisions, mirror: settings.mirror, skids: settings.skids });
-    game.useAO = settings.shading;
+    }, { year, model, terrain, layout: layoutKey, laps: settings.laps, conditions: settings.conditions, quality, damage: settings.damage, collisions: settings.collisions, mirror: settings.mirror, skids: settings.skids });
+    game.useAO = settings.shading && quality !== 'low';
+    loading = 'Warming up…';
+    await game.ready;
+    loading = '';
     submitted = null;
     try {
       initials = localStorage.getItem('w500-initials') ?? '';
@@ -363,6 +373,33 @@
   {#if hud.mirror}
     <div class="mirror" aria-hidden="true"></div>
   {/if}
+  {#if hud.tyres}
+    <div class="hud car-state">
+      <div class="gauge">
+        <span class="lbl">FUEL</span>
+        <div class="fuelbar"><span style="width:{Math.max(0, hud.fuel)}%" class:low={hud.fuel < hud.fuelPerLap * 1.1}></span></div>
+        <span class="val">{Math.round(hud.fuel)}% · {(hud.fuel / hud.fuelPerLap).toFixed(1)} laps</span>
+      </div>
+      <div class="gauge">
+        <span class="lbl">TYRES</span>
+        <div class="tyres" aria-label="Tyre wear">
+          {#each hud.tyres as t}
+            <span style="background:{tyreCol(t)}">{Math.round(t * 100)}</span>
+          {/each}
+        </div>
+        {#if hud.pitCount}<span class="val">{hud.pitCount} stop{hud.pitCount > 1 ? 's' : ''}</span>{/if}
+      </div>
+      <div class="cond">{hud.conditions}</div>
+    </div>
+  {/if}
+  {#if hud.pit}
+    <div class="pitstop">
+      <b>PIT STOP</b>
+      <span class="secs">{hud.pit.left.toFixed(1)} s</span>
+      <div class="pbar"><span style="width:{(1 - hud.pit.left / hud.pit.total) * 100}%"></span></div>
+      <small>Fuel{hud.pit.tyres ? ' · four new tyres' : ''}{hud.pit.repair ? ' · repairs' : ''}</small>
+    </div>
+  {/if}
   <button class="menubtn" class:attop={showTouch} onclick={backToMenu} aria-label="Back to menu">☰ Menu</button>
   {#if showTouch && hud.state !== 'finished'}
     <div class="touch left">
@@ -398,6 +435,10 @@
       </p>
     </div>
   {/if}
+{/if}
+
+{#if loading}
+  <div class="loading" role="status"><div class="spinner" aria-hidden="true"></div><span>{loading}</span></div>
 {/if}
 
 {#if inMenu}
@@ -457,6 +498,15 @@
             <div class="years">
               {#each LAP_OPTIONS as n}
                 <button class:sel={settings.laps === n} onclick={() => (settings.laps = n)}>{n} {n === 1 ? 'lap' : 'laps'}</button>
+              {/each}
+            </div>
+          </section>
+          <section>
+            <h3>RACE DAY</h3>
+            <div class="years">
+              <button class:sel={settings.conditions === 'random'} onclick={() => (settings.conditions = 'random')}>Random</button>
+              {#each Object.entries(CONDITIONS) as [k, c]}
+                <button class:sel={settings.conditions === k} onclick={() => (settings.conditions = k)}>{c.label}</button>
               {/each}
             </div>
           </section>
@@ -556,6 +606,8 @@
               <dt>CAM · RESET · ☰</dt><dd>Top of the screen</dd>
               <dt>Drag the view</dt><dd>Look around</dd>
             </dl>
+            <h3>PIT STOPS</h3>
+            <p class="note" style="margin:0 0 6px">Stop inside the yellow box just before the start line. The crew fill you up for the rest of the race, fit new tyres if yours are worn and fix damage. You start with fuel for the race distance, up to a full tank of about six laps, so 10-lap races need a fuel stop. Tyres wear faster when you slide and grip drops as they go, so a stop for fresh rubber can pay off in longer races. In races of five laps or more the other cars stop once too.</p>
             <h3>GAMEPAD</h3>
             <dl>
               <dt>Left stick</dt><dd>Steer</dd>
@@ -573,6 +625,13 @@
                 </label>
               {/each}
             </div>
+            <h3>GRAPHICS QUALITY</h3>
+            <div class="years">
+              {#each [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] as [v, label]}
+                <button class:sel={settings.quality === v} onclick={() => (settings.quality = v)}>{label}</button>
+              {/each}
+            </div>
+            <p class="note">Low: lower resolution, smaller shadows, no shading. Auto picks Medium on phones and tablets.</p>
             <h3>TOUCH CONTROLS</h3>
             <div class="years">
               {#each [['auto', 'Auto'], ['on', 'Always'], ['off', 'Never']] as [v, label]}
@@ -1597,6 +1656,141 @@
     }
     .mirror {
       top: 6px;
+    }
+  }
+  .car-state {
+    top: 214px;
+    left: 20px;
+    background: rgba(8, 18, 38, 0.6);
+    padding: 8px 12px;
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 220px;
+  }
+  .gauge {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .gauge .lbl {
+    width: 44px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    color: #ffd200;
+  }
+  .gauge .val {
+    opacity: 0.85;
+    white-space: nowrap;
+  }
+  .fuelbar {
+    flex: 1;
+    height: 10px;
+    background: rgba(255, 255, 255, 0.15);
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .fuelbar span {
+    display: block;
+    height: 100%;
+    background: #3fb950;
+  }
+  .fuelbar span.low {
+    background: #e5484d;
+  }
+  .tyres {
+    display: grid;
+    grid-template-columns: repeat(2, 26px);
+    gap: 3px;
+  }
+  .tyres span {
+    font-size: 10px;
+    font-weight: 800;
+    color: #111;
+    text-align: center;
+    border-radius: 3px;
+    padding: 1px 0;
+  }
+  .cond {
+    font-size: 11px;
+    opacity: 0.8;
+    font-style: italic;
+  }
+  .pitstop {
+    position: fixed;
+    top: 30%;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(8, 18, 38, 0.85);
+    border: 2px solid #ffd200;
+    border-radius: 10px;
+    padding: 14px 26px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    color: #fff;
+    z-index: 4;
+  }
+  .pitstop b {
+    font-size: 26px;
+    font-style: italic;
+    letter-spacing: 0.1em;
+    color: #ffd200;
+  }
+  .pitstop .secs {
+    font-size: 34px;
+    font-weight: 900;
+    font-variant-numeric: tabular-nums;
+  }
+  .pbar {
+    width: 220px;
+    height: 8px;
+    background: rgba(255, 255, 255, 0.2);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .pbar span {
+    display: block;
+    height: 100%;
+    background: #ffd200;
+  }
+  .loading {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: #0b1424;
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    font-size: 18px;
+    font-style: italic;
+    letter-spacing: 0.08em;
+  }
+  .spinner {
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    border: 4px solid rgba(255, 255, 255, 0.2);
+    border-top-color: #f26b1d;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (max-width: 700px), (max-height: 500px) {
+    .car-state {
+      top: 128px;
+      left: 10px;
+      transform: scale(0.8);
+      transform-origin: top left;
     }
   }
 </style>

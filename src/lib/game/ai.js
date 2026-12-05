@@ -71,7 +71,7 @@ export class AICar {
     const i = T.sampleAt(this.dist);
     let target = P.speed[i];
     for (let k = 1; k < 60; k += 6) target = Math.min(target, P.speed[(i + k) % SAMPLES] + k * 0.25);
-    target *= this.skill;
+    target *= this.skill * (this.pace ?? 1); // conditions and tyre wear
     if (!racing) target = 0;
 
     let wantOff = P.line[(i + 25) % SAMPLES];
@@ -89,6 +89,9 @@ export class AICar {
     wantOff = Math.max(-lim, Math.min(lim, wantOff));
 
     target *= 1 - (this.damage ?? 0) * 0.25; // a battered car is slower
+    // pit stop: the race sets a speed cap (braking into the box) and a lane to hold
+    if (this.speedCap != null) target = Math.min(target, this.speedCap);
+    if (this.laneOverride != null) wantOff = this.laneOverride;
     const prevV = this.v;
     if (target > this.v) this.v = Math.min(target, this.v + (P.accel * 1.25 * (1 - this.v / 75) - DRAG * this.v * this.v) * dt);
     else this.v = Math.max(target, this.v - P.brake * dt);
