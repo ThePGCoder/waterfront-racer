@@ -5,17 +5,17 @@
   let scene;
   let status=$state('Loading elevation tiles and cars…');
   let hud=$state({speed:0,elapsed:0,progress:0,finished:false,length:0,trees:0,source:'loading'});
-  let road=$state(true), trees=$state(true),wire=$state(false),markers=$state(true);
+  let landscape=$state(true),satellite=$state(true),historical=$state(true),road=$state(true), trees=$state(true),wire=$state(false),markers=$state(true);
   let error=$state('');
   let token=$state(''), remember=$state(true), started=$state(false), cancelled=false;
-  onMount(()=>{try{token=localStorage.getItem('hillclimb-mapbox-token')||'';}catch{}return ()=>{cancelled=true;scene?.dispose();};});
+  onMount(()=>{try{token=import.meta.env.VITE_MAPBOX_TOKEN||localStorage.getItem('hillclimb-mapbox-token')||'';}catch{}if(import.meta.env.VITE_MAPBOX_TOKEN)launch(true);return ()=>{cancelled=true;scene?.dispose();};});
   function launch(useToken=true){
     if(started)return;
     const key=useToken?token.trim():'';
     if(key&&!key.startsWith('pk.')){error='Enter a public Mapbox token beginning with pk.';return;}
     try{if(remember&&key)localStorage.setItem('hillclimb-mapbox-token',key);else localStorage.removeItem('hillclimb-mapbox-token');}catch{}
     started=true;error='';
-    createHillclimb(canvas,(h)=>hud=h,{trees,mapboxToken:key}).then(result=>{
+    createHillclimb(canvas,(h)=>hud=h,{trees,mapboxToken:key,historicalUrl:import.meta.env.VITE_HILLCLIMB_MOSAIC_URL||'/history/alexandra-mosaic.jpg'}).then(result=>{
       if(cancelled){result.dispose();return;}
       scene=result;status='Experimental road and 3D terrain ready';
     }).catch(e=>{error=e?.message||String(e);status='Unable to load hillclimb';started=false;});
@@ -44,13 +44,16 @@
     <strong>Hillclimb development tools</strong>
     <p class="status">{status}</p>
     {#if error}<p class="error">{error}</p>{/if}
+    <label><input type="checkbox" bind:checked={landscape} onchange={()=>scene?.setLandscape(landscape)}/> Surrounding city landscape</label>
+    <label><input type="checkbox" bind:checked={satellite} onchange={()=>scene?.setSatellite(satellite)}/> Satellite imagery</label>
+    <label><input type="checkbox" bind:checked={historical} onchange={()=>scene?.setHistoricalVisible(historical)}/> Historical aerial overlay</label>
     <label>Historical mosaic (approved JPG)<input type="file" accept="image/*" onchange={(e)=>scene?.setHistorical(e.currentTarget.files?.[0])}/></label>
     <label><input type="checkbox" bind:checked={road} onchange={()=>scene?.setRoad(road)}/> Reconstructed asphalt</label>
     <label><input type="checkbox" bind:checked={trees} onchange={()=>scene?.setTrees(trees)}/> Preview trees</label>
     <label><input type="checkbox" bind:checked={wire} onchange={()=>scene?.setWireframe(wire)}/> Terrain wireframe</label>
     <label><input type="checkbox" bind:checked={markers} onchange={()=>scene?.setMarkers(markers)}/> Provisional timing markers</label>
     <p>Elevation: {hud.source||'loading'} · {hud.trees||0} preview trees</p>
-    <p>W / ↑ accelerate · S / ↓ brake · A,D steer · C overhead · R reset</p>
+    <p>W / ↑ accelerate · S / ↓ brake · A,D steer · C overhead · R reset · Mouse drag orbit · Wheel zoom</p>
     <p class="warning"><b>Not yet surveyed:</b> this is a provisional guide route, NOT the verified Alexandra Road centreline. Start/finish are placeholders. Load the approved Retrolens mosaic above for approximate projection. Photo-derived trees are pending.</p>
     <p class="credits">Historical images: Retrolens / LINZ, CC BY 3.0 (approximate alignment). Existing terrain source reused from Waterfront Racer.</p>
   </section>
