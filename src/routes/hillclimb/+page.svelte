@@ -17,9 +17,10 @@
     started=true;error='';
     createHillclimb(canvas,(h)=>hud=h,{trees,mapboxToken:key,historicalUrl:import.meta.env.VITE_HILLCLIMB_MOSAIC_URL||'/history/alexandra-mosaic.jpg'}).then(result=>{
       if(cancelled){result.dispose();return;}
-      scene=result;status='Experimental road and 3D terrain ready';
+      scene=result;scene.setLandscape(landscape);scene.setSatellite(satellite);scene.setHistoricalVisible(historical);status='Experimental road and 3D terrain ready';
     }).catch(e=>{error=e?.message||String(e);status='Unable to load hillclimb';started=false;});
   }
+  function imageryMode(mode){satellite=mode==='modern'||mode==='both';historical=mode==='historic'||mode==='both';scene?.setSatellite(satellite);scene?.setHistoricalVisible(historical);}
   const clock=(n)=>{const m=Math.floor(n/60);return m+':'+(n%60).toFixed(2).padStart(5,'0');};
 </script>
 <svelte:head>
@@ -45,8 +46,9 @@
     <p class="status">{status}</p>
     {#if error}<p class="error">{error}</p>{/if}
     <label><input type="checkbox" bind:checked={landscape} onchange={()=>scene?.setLandscape(landscape)}/> Surrounding city landscape</label>
-    <label><input type="checkbox" bind:checked={satellite} onchange={()=>scene?.setSatellite(satellite)}/> Satellite imagery</label>
-    <label><input type="checkbox" bind:checked={historical} onchange={()=>scene?.setHistoricalVisible(historical)}/> Historical aerial overlay</label>
+    <div class="layers"><button onclick={()=>imageryMode('modern')}>Modern</button><button onclick={()=>imageryMode('historic')}>1988</button><button onclick={()=>imageryMode('both')}>Both</button><button onclick={()=>imageryMode('none')}>Neither</button></div>
+    <label><input type="checkbox" bind:checked={satellite} onchange={()=>scene?.setSatellite(satellite)}/> Mapbox satellite imagery</label>
+    <label><input type="checkbox" bind:checked={historical} onchange={()=>scene?.setHistoricalVisible(historical)}/> Historical aerial images (Retrolens)</label>
     <label>Historical mosaic (approved JPG)<input type="file" accept="image/*" onchange={(e)=>scene?.setHistorical(e.currentTarget.files?.[0])}/></label>
     <label><input type="checkbox" bind:checked={road} onchange={()=>scene?.setRoad(road)}/> Reconstructed asphalt</label>
     <label><input type="checkbox" bind:checked={trees} onchange={()=>scene?.setTrees(trees)}/> Preview trees</label>
@@ -68,7 +70,7 @@ button{border:1px solid #eac366;background:#252a28;color:#fff;border-radius:6px;
 .hud{position:absolute;top:80px;left:20px;background:#101920cf;border:1px solid #6a7b7d;padding:14px 20px;border-radius:10px}
 .speed{font-weight:900;font-size:56px;line-height:1}.speed small{font-size:14px;margin-left:6px;color:#eac366}.hud p{margin:7px 0 0;font-size:13px}.hud b{float:right;margin-left:25px}.hud h3{color:#eac366}
 .panel{position:absolute;right:16px;bottom:20px;width:285px;max-width:calc(100vw - 40px);padding:17px;border:1px solid #6a7b7d;background:#101920ec;border-radius:12px;font-size:12px;line-height:1.5}
-.panel strong{font-size:15px}.panel label{display:block;margin:9px 0}.panel input{accent-color:#eac366}.status{color:#a5e7b0}.warning{color:#f5d38d}.error{color:#ffa3a3}.credits{opacity:.65}
+.layers{display:flex;flex-wrap:wrap;gap:5px}.layers button{padding:5px 8px;font-size:11px}.panel strong{font-size:15px}.panel label{display:block;margin:9px 0}.panel input{accent-color:#eac366}.status{color:#a5e7b0}.warning{color:#f5d38d}.error{color:#ffa3a3}.credits{opacity:.65}
 @media(max-width:650px){header{padding:10px}header a{font-size:10px}header strong{font-size:12px}header button{padding:7px}.hud{left:10px;top:65px;padding:8px 12px}.speed{font-size:32px}.panel{right:10px;bottom:10px;width:220px;padding:11px;font-size:10px}}
 .token-overlay{position:absolute;inset:0;z-index:20;background:#101718ef;display:grid;place-items:center}.token-overlay section{max-width:420px;padding:24px;background:#222c32;border-radius:12px}.token-overlay input[type=password]{width:100%;box-sizing:border-box;padding:12px;margin:8px 0}.token-overlay label{display:block;margin:12px 0}
 </style>
