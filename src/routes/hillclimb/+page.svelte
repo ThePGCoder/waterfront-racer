@@ -52,8 +52,8 @@
     <label><input type="checkbox" bind:checked={trees} onchange={()=>scene?.setTrees(trees)}/> Preview trees</label>
     <label><input type="checkbox" bind:checked={wire} onchange={()=>scene?.setWireframe(wire)}/> Terrain wireframe</label>
     <label><input type="checkbox" bind:checked={markers} onchange={()=>scene?.setMarkers(markers)}/> Provisional timing markers</label>
-    <p>Elevation: {hud.source||'loading'} · {hud.trees||0} preview trees</p>
-    <p>W / ↑ accelerate · S / ↓ brake · A,D steer · C overhead · R reset · Mouse drag orbit · Wheel zoom</p>
+    <p>Elevation: {hud.source||'loading'} · Satellite: {hud.satellite||'loading'} · {hud.trees||0} preview trees</p>
+    <p>W / ↑ accelerate · S / ↓ brake · A,D steer · C overhead · R reset · Mouse drag orbit · Wheel zoom (C for city-scale view)</p>
     <p class="warning"><b>Not yet surveyed:</b> this is a provisional guide route, NOT the verified Alexandra Road centreline. Start/finish are placeholders. Load the approved Retrolens mosaic above for approximate projection. Photo-derived trees are pending.</p>
     <p class="credits">Historical images: Retrolens / LINZ, CC BY 3.0 (approximate alignment). Existing terrain source reused from Waterfront Racer.</p>
   </section>
