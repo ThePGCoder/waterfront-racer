@@ -14,13 +14,16 @@ export const CONDITIONS = {
   fine: { label: 'Fine and sunny', temp: '21°C', grip: 1, wear: 1, sky: '#a9c4d6', fog: '#c3d4de', fogFar: 26000, sun: 2.4, hemi: 1.25, exposure: 1.05, rain: 0, weight: 0.4 },
   overcast: { label: 'Overcast', temp: '16°C', grip: 0.97, wear: 0.85, sky: '#9ea7ae', fog: '#aab2b8', fogFar: 14000, sun: 0.8, hemi: 1.55, exposure: 0.98, rain: 0, weight: 0.25 },
   southerly: { label: 'Cold southerly, showers', temp: '11°C', grip: 0.92, wear: 0.75, sky: '#8e99a4', fog: '#98a2ab', fogFar: 8000, sun: 0.6, hemi: 1.45, exposure: 0.95, rain: 0.35, weight: 0.15 },
-  wet: { label: 'Rain', temp: '13°C', grip: 0.78, wear: 0.55, sky: '#7c858e', fog: '#8a929a', fogFar: 4500, sun: 0.3, hemi: 1.4, exposure: 0.9, rain: 1, weight: 0.2 }
+  wet: { label: 'Rain', temp: '13°C', grip: 0.78, wear: 0.55, sky: '#7c858e', fog: '#8a929a', fogFar: 4500, sun: 0.3, hemi: 1.4, exposure: 0.9, rain: 1, weight: 0.2 },
+  // harbour fog rolling in off the water: you see a few hundred metres, the road is damp
+  fog: { label: 'Harbour fog', temp: '12°C', grip: 0.9, wear: 0.7, sky: '#b4bbbf', fog: '#bcc3c7', fogFar: 520, fogDensity: 0.008, sun: 0.35, hemi: 1.7, exposure: 1.0, rain: 0, weight: 0.12 }
 };
 
 /** 'random' or a key of CONDITIONS → that key */
 export function pickConditions(choice = 'random', rand = Math.random) {
   if (CONDITIONS[choice]) return choice;
-  let r = rand();
+  const total = Object.values(CONDITIONS).reduce((t, c) => t + c.weight, 0);
+  let r = rand() * total;
   for (const [k, c] of Object.entries(CONDITIONS)) if ((r -= c.weight) <= 0) return k;
   return 'fine';
 }

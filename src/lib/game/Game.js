@@ -54,7 +54,10 @@ export class Game {
     const scene = (this.scene = new THREE.Scene());
     scene.background = new THREE.Color(this.cond.sky);
     // aerial perspective: distant hills and the far side of the harbour fade into haze
-    scene.fog = new THREE.Fog(this.cond.fog, Math.min(700, this.cond.fogFar * 0.15), this.cond.fogFar);
+    // fog days use exponential fog (thick and soft); others linear haze over long distances
+    scene.fog = this.cond.fogDensity
+      ? new THREE.FogExp2(this.cond.fog, this.cond.fogDensity)
+      : new THREE.Fog(this.cond.fog, Math.min(700, this.cond.fogFar * 0.15), this.cond.fogFar);
     this.camera = new THREE.PerspectiveCamera(62, 1, 0.3, 45000);
 
     scene.add((this.hemi = new THREE.HemisphereLight('#dce9f5', '#5f5a4c', this.cond.hemi)));
@@ -79,8 +82,9 @@ export class Game {
     // grey the sky dome to the day's weather
     const su = world.sky?.material?.uniforms;
     if (su && this.condKey !== 'fine') {
-      const w = new THREE.Color(this.cond.sky);
-      const k = this.condKey === 'overcast' ? 0.75 : 0.9;
+      const fog = this.condKey === 'fog';
+      const w = new THREE.Color(fog ? this.cond.fog : this.cond.sky);
+      const k = fog ? 1 : this.condKey === 'overcast' ? 0.75 : 0.9; // fog: sky = fog colour, no seam
       for (const key of ['top', 'horizon', 'bottom']) su[key]?.value?.lerp?.(w, k);
     }
     this.sceneryStart = world.sceneryStart;
@@ -387,10 +391,7 @@ export class Game {
           r.setPixelRatio(1);
           this.resize();
         } else this.opts.mirror = false;
-        if (this.state === 'racing') {
-          this.message = 'GRAPHICS LOWERED FOR SPEED';
-          this.msgTimer = 2;
-        }
+        // stepped down quietly (no message)
       }
     }
   }
@@ -651,9 +652,16 @@ export class Game {
     P.gripMul = this.cond.grip * (0.8 + 0.2 * avg);
     const perLap = (FUEL_PER_LAP_GP * this.T.length) / 3180;
     const lapsLeft = this.laps - this.lapsDone.player;
-    if (!this._fuelWarned && !this.pitStop && P.fuel < perLap * Math.min(1.1, lapsLeft)) {
-      this._fuelWarned = true;
-      this.notice = { text: 'LOW FUEL · PIT THIS LAP', id: (this.notice?.id ?? 0) + 1 };
+    // fuel for the distance still to run (with a small margin)
+    const needed = (Math.max(0, this.laps * this.T.length - P.dist) / this.T.length) * perLap * 1.05;
+    if (!this._fuelWarned && !this.pitStop && P.fuel < needed) {
+      if (lapsLeft > 1 && P.fuel < perLap * 1.1) {
+        this._fuelWarned = true; // another lap or more to go: time to stop
+        this.notice = { text: 'LOW FUEL · PIT THIS LAP', id: (this.notice?.id ?? 0) + 1 };
+      } else if (lapsLeft <= 1) {
+        this._fuelWarned = true; // last lap: no stop to make, just a heads-up it'll be close
+        this.notice = { text: 'FUEL LOW', id: (this.notice?.id ?? 0) + 1 };
+      }
     }
   }
 
