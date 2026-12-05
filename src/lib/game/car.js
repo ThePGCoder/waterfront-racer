@@ -816,7 +816,11 @@ export class PlayerCar {
       this.x -= n.x * push;
       this.z -= n.z * push;
       const vn = this.vx * n.x + this.vz * n.z;
-      if (vn * s > 0) {
+      if (vn * s > 0 && Math.abs(vn) < 1.5) {
+        // resting or leaning on the wall: just stop going into it (no crash, no bounce)
+        this.vx -= n.x * vn;
+        this.vz -= n.z * vn;
+      } else if (vn * s > 0) {
         this.lastHit = Math.abs(vn);
         this.impact = { nx: n.x * s, nz: n.z * s, speed: Math.abs(vn) }; // towards the wall
         this.vx -= n.x * vn * 1.35;

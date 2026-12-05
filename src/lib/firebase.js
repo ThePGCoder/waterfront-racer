@@ -5,7 +5,7 @@
 // `enabled` is false and the page keeps times on the player's own device.
 import { initializeApp } from 'firebase/app';
 import {
-  getFirestore,
+  initializeFirestore,
   collection,
   addDoc,
   query,
@@ -29,13 +29,21 @@ const cfg = {
 };
 
 export const enabled = !!(cfg.apiKey && cfg.projectId);
-const db = enabled ? getFirestore(initializeApp(cfg)) : null;
+// long-polling fallback: some networks, proxies and antivirus web shields block Firestore's
+// streaming connection, which shows up as "the client is offline"
+const db = enabled ? initializeFirestore(initializeApp(cfg), { experimentalAutoDetectLongPolling: true }) : null;
+
+/** reject if Firebase doesn't answer in time (an offline Firestore would otherwise wait forever) */
+const timeout = (p, ms = 7000) =>
+  Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('Firebase did not answer in time — check the database exists and .env')), ms))]);
+export let status = enabled ? 'connecting' : 'not set up';
 
 /** top 20 for one circuit and race length */
 export async function topScores(layout, laps) {
   if (!db) return null;
   const q = query(collection(db, 'leaderboard'), where('layout', '==', layout), where('laps', '==', laps), orderBy('time_ms'), limit(20));
-  const snap = await getDocs(q);
+  const snap = await timeout(getDocs(q));
+  status = 'online';
   return snap.docs.map((d) => {
     const r = d.data();
     return { ...r, created_at: r.created_at?.toDate?.().toISOString() ?? new Date().toISOString() };
@@ -45,10 +53,11 @@ export async function topScores(layout, laps) {
 /** save a time; resolves to its rank on that board */
 export async function submitScore({ initials, time_ms, layout, laps, car, year }) {
   if (!db) return null;
-  await addDoc(collection(db, 'leaderboard'), { initials, time_ms, layout, laps, car, year, created_at: serverTimestamp() });
-  const faster = await getCountFromServer(
+  await timeout(addDoc(collection(db, 'leaderboard'), { initials, time_ms, layout, laps, car, year, created_at: serverTimestamp() }));
+  status = 'online';
+  const faster = await timeout(getCountFromServer(
     query(collection(db, 'leaderboard'), where('layout', '==', layout), where('laps', '==', laps), where('time_ms', '<', time_ms))
-  );
+  ));
   return faster.data().count + 1;
 }
 
@@ -61,10 +70,16 @@ export async function logVisit(first, count = true) {
   const day = new Date().toISOString().slice(0, 10);
   const all = doc(db, 'stats', 'visits');
   const today = doc(db, 'stats', `day-${day}`);
-  if (count) {
-    await setDoc(all, { total: increment(1), unique: increment(first ? 1 : 0) }, { merge: true });
-    await setDoc(today, { total: increment(1) }, { merge: true });
+  try {
+    if (count) {
+      await timeout(setDoc(all, { total: increment(1), unique: increment(first ? 1 : 0) }, { merge: true }));
+      await timeout(setDoc(today, { total: increment(1) }, { merge: true }));
+    }
+    var [a, t] = await timeout(Promise.all([getDoc(all), getDoc(today)]));
+    status = 'online';
+  } catch (e) {
+    status = 'offline';
+    throw e;
   }
-  const [a, t] = await Promise.all([getDoc(all), getDoc(today)]);
   return { total: a.data()?.total ?? 0, unique: a.data()?.unique ?? 0, today: t.data()?.total ?? 0 };
 }

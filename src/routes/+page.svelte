@@ -22,7 +22,7 @@
 
   // ---------------- menu pages, race settings (kept on this device) ----------------
   let page = $state('race'); // race | controls | leaderboard | credits
-  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto', quality: 'auto', conditions: 'random', fps: false };
+  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto', quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
   let settings = $state({ ...DEFAULTS });
   try {
     Object.assign(settings, JSON.parse(localStorage.getItem('w500-settings') ?? '{}'));
@@ -109,7 +109,8 @@
   let submitted = $state(null); // { rank, shared }
   async function submitScore() {
     const ini = initials.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
-    if (ini.length !== 3 || !hud) return;
+    if (ini.length !== 3 || !hud || saving) return;
+    saving = true;
     const entry = { initials: ini, time_ms: Math.round(hud.raceTime * 1000), layout: hud.layout, laps: hud.laps, car: model, year, created_at: new Date().toISOString() };
     try {
       const all = localBoard();
@@ -121,6 +122,7 @@
     }
     let rank = null;
     let shared = false;
+    let err = fb.enabled ? null : '';
     try {
       const { created_at, ...row } = entry;
       void created_at;
@@ -128,9 +130,11 @@
       shared = rank != null;
     } catch (e) {
       console.warn('could not save to the shared leaderboard', e);
+      err = /offline|did not answer/i.test(e.message) ? 'no connection to Firebase' : e.code ?? e.message;
     }
     if (rank == null) rank = 1 + localBoard().filter((e) => e.layout === entry.layout && e.laps === entry.laps && e.time_ms < entry.time_ms).length;
-    submitted = { rank, shared };
+    submitted = { rank, shared, error: shared ? null : err };
+    saving = false;
   }
 
   // ---------------- visitor log ----------------
@@ -267,6 +271,20 @@
   loadTerrain().then((t) => (terrainStatus = terrainText(t.status)));
 
   let loading = $state('');
+  // rev counter dial: 270° sweep, 1000 rpm ticks, red zone above the redline
+  const DIAL = { a0: 135, sweep: 270, r: 62 };
+  const dialMax = (red) => Math.ceil(red / 1000) * 1000 + 1000;
+  const dialPt = (frac, r) => {
+    const a = ((DIAL.a0 + DIAL.sweep * frac) * Math.PI) / 180;
+    return [75 + Math.cos(a) * r, 75 + Math.sin(a) * r];
+  };
+  const arcPath = (f0, f1, r) => {
+    const [x0, y0] = dialPt(f0, r);
+    const [x1, y1] = dialPt(f1, r);
+    return `M${x0.toFixed(1)},${y0.toFixed(1)} A${r},${r} 0 ${DIAL.sweep * (f1 - f0) > 180 ? 1 : 0} 1 ${x1.toFixed(1)},${y1.toFixed(1)}`;
+  };
+  const dmgCol = (d) => (d < 0.25 ? '#3fb950' : d < 0.6 ? '#f2c744' : '#e5484d');
+  let saving = $state(false);
   const tyreCol = (t) => (t > 0.7 ? '#3fb950' : t > 0.45 ? '#f2c744' : '#e5484d');
   async function startRace() {
     loading = 'Loading cars…';
@@ -342,10 +360,31 @@
   </div>
 
   <div class="hud br">
-    <div class="tacho">
-      <div class="bar" style="width:{Math.min(100, (hud.rpm / hud.redline) * 100)}%" class:red={hud.rpm > hud.redline * 0.9}></div>
-    </div>
-    <div class="rpm">{hud.rpm} rpm · GEAR {hud.gear}</div>
+    {#if settings.revs}
+      {@const max = dialMax(hud.redline)}
+      {@const [nx, ny] = dialPt(Math.min(1, hud.rpm / max), DIAL.r - 6)}
+      <svg class="dial" viewBox="0 0 150 150" role="img" aria-label="{hud.rpm} rpm, gear {hud.gear}">
+        <circle cx="75" cy="75" r="72" fill="rgba(8,18,38,0.7)" stroke="rgba(255,255,255,0.25)" stroke-width="2" />
+        <path d={arcPath(0, hud.redline / max, DIAL.r)} stroke="rgba(255,255,255,0.35)" stroke-width="3" fill="none" />
+        <path d={arcPath(hud.redline / max, 1, DIAL.r)} stroke="#e5484d" stroke-width="6" fill="none" />
+        {#each Array.from({ length: max / 1000 + 1 }, (_, k) => k) as k}
+          {@const [x0, y0] = dialPt((k * 1000) / max, DIAL.r - 2)}
+          {@const [x1, y1] = dialPt((k * 1000) / max, DIAL.r - 10)}
+          {@const [tx, ty] = dialPt((k * 1000) / max, DIAL.r - 21)}
+          <line x1={x0} y1={y0} x2={x1} y2={y1} stroke="#fff" stroke-width="2" />
+          <text x={tx} y={ty + 4} text-anchor="middle" font-size="11" fill={k * 1000 >= hud.redline ? '#ff8a80' : '#fff'}>{k}</text>
+        {/each}
+        <line x1="75" y1="75" x2={nx} y2={ny} stroke="#f26b1d" stroke-width="3.5" stroke-linecap="round" />
+        <circle cx="75" cy="75" r="6" fill="#f26b1d" />
+        <text x="75" y="108" text-anchor="middle" font-size="26" font-weight="900" fill="#ffd200">{hud.gear}</text>
+        <text x="75" y="124" text-anchor="middle" font-size="9" fill="#cfd6e0">×1000 RPM</text>
+      </svg>
+    {:else}
+      <div class="tacho">
+        <div class="bar" style="width:{Math.min(100, (hud.rpm / hud.redline) * 100)}%" class:red={hud.rpm > hud.redline * 0.9}></div>
+      </div>
+      <div class="rpm">{hud.rpm} rpm · GEAR {hud.gear}</div>
+    {/if}
     {#if hud.boost !== null}
       <div class="boost"><span style="width:{hud.boost * 100}%"></span></div>
     {/if}
@@ -385,6 +424,13 @@
         </div>
         {#if hud.pitCount}<span class="val">{hud.pitCount} stop{hud.pitCount > 1 ? 's' : ''}</span>{/if}
       </div>
+      {#if settings.dmgMeter}
+        <div class="gauge">
+          <span class="lbl">DAMAGE</span>
+          <div class="fuelbar"><span style="width:{Math.round(hud.damage * 100)}%; background:{dmgCol(hud.damage)}"></span></div>
+          <span class="val">{Math.round(hud.damage * 100)}%{hud.damage > 0.05 ? ' · −' + Math.round(hud.damage * 40) + '% power' : ''}</span>
+        </div>
+      {/if}
       <div class="cond">{hud.conditions}</div>
     </div>
   {/if}
@@ -426,12 +472,14 @@
       <h2>Chequered flag — P{hud.position}</h2>
       <p>Race {fmt(hud.raceTime)} · best lap {fmt(hud.bestLap)} · {hud.laps} {hud.laps === 1 ? 'lap' : 'laps'}</p>
       {#if submitted}
-        <p><b>#{submitted.rank}</b> on the {submitted.shared ? 'all-time' : 'this device\'s'} leaderboard</p>
+        <p><b>#{submitted.rank}</b> {submitted.shared ? 'on the all-time leaderboard' : 'on this device'}</p>
+        {#if submitted.error}<p class="dim small">Saved on this device. The shared leaderboard didn't answer ({submitted.error}).</p>{/if}
       {:else}
         <form class="initials" onsubmit={(e) => (e.preventDefault(), submitScore())}>
           <label for="ini">Your initials</label>
-          <input id="ini" maxlength="3" bind:value={initials} oninput={() => (initials = initials.toUpperCase().replace(/[^A-Z]/g, ''))} onkeydown={(e) => e.stopPropagation()} autocomplete="off" />
-          <button type="submit" disabled={initials.length !== 3}>Save time</button>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input id="ini" maxlength="3" autofocus bind:value={initials} oninput={() => (initials = initials.toUpperCase().replace(/[^A-Z]/g, ''))} onkeydown={(e) => e.stopPropagation()} autocomplete="off" />
+          <button type="submit" disabled={initials.length !== 3 || saving}>{saving ? 'Saving…' : 'Save time'}</button>
         </form>
       {/if}
       <p class="dim">
@@ -624,7 +672,7 @@
           <div class="ctl">
             <h3>RACE SETTINGS</h3>
             <div class="toggles">
-              {#each [['damage', 'Damage', 'Panels crumple, smoke and fire; a damaged car loses power'], ['collisions', 'Collisions', 'Off: you pass through the other cars'], ['mirror', 'Rear-view mirror', 'Strip at the top of the screen'], ['skids', 'Tyre marks', 'Rubber left on the road when you slide'], ['shading', 'Shading', 'Soft contact shadows (turn off on slow devices)'], ['fps', 'Show frame rate', 'Frames per second, under the speedo']] as [k, label, note]}
+              {#each [['damage', 'Damage', 'Panels crumple, smoke and fire; a damaged car loses power'], ['collisions', 'Collisions', 'Off: you pass through the other cars'], ['mirror', 'Rear-view mirror', 'Strip at the top of the screen'], ['skids', 'Tyre marks', 'Rubber left on the road when you slide'], ['shading', 'Shading', 'Soft contact shadows (turn off on slow devices)'], ['revs', 'Rev counter', 'Dial with gear and red line (off: a slim bar)'], ['dmgMeter', 'Damage meter', 'How hurt the car is, and the power it costs'], ['fps', 'Show frame rate', 'Frames per second, under the speedo']] as [k, label, note]}
                 <label class="tog">
                   <input type="checkbox" bind:checked={settings[k]} />
                   <span class="sw" aria-hidden="true"></span>
@@ -719,6 +767,7 @@
       {#if visits}
         <span>Visitors: {visits.unique.toLocaleString('en-NZ')} · visits {visits.total.toLocaleString('en-NZ')} · today {visits.today.toLocaleString('en-NZ')}</span>
       {/if}
+      <span>Leaderboard: {fb.enabled ? (visits ? 'online' : 'Firebase not reachable') : 'saved on this device'}</span>
       <span>© thePGCoder</span>
     </footer>
   </div>
@@ -1668,6 +1717,7 @@
   .car-state {
     top: 214px;
     left: 20px;
+    width: 240px !important;
     background: rgba(8, 18, 38, 0.6);
     padding: 8px 12px;
     border-radius: 6px;
@@ -1683,7 +1733,7 @@
     font-size: 12px;
   }
   .gauge .lbl {
-    width: 44px;
+    width: 56px;
     font-weight: 800;
     letter-spacing: 0.1em;
     color: #ffd200;
@@ -1847,5 +1897,14 @@
   }
   .fps.slow {
     color: #ff8a80;
+  }
+  .dial {
+    width: 150px;
+    height: 150px;
+    display: block;
+    margin-left: auto;
+  }
+  .dim.small {
+    font-size: 12px;
   }
 </style>

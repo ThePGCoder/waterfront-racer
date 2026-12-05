@@ -840,6 +840,7 @@ export class Game {
     for (const c of this.T.corners) if (c.sample <= P.idx) corner = c.name;
     this.onHud?.({
       speed: Math.round(Math.abs(P.speed) * 3.6),
+      damage: P.damage ?? 0,
       gear: this.audio?.gear ?? 1,
       rpm: Math.round(this.audio?.rpm ?? 0),
       redline: this.audio?.redline ?? 8000,
