@@ -7,7 +7,7 @@ import { animateWheels, PlayerCar, LIVERIES, MODELS } from './car.js';
 import { makeCar } from './carmodels.js';
 import { AICar } from './ai.js';
 import { AudioEngine } from './audio.js';
-import { Track, layoutForYear, SAMPLES } from './track.js';
+import { Track, layoutForYear, SAMPLES, TRACK_WIDTH } from './track.js';
 import { DamageFX, makeDeformable, repair } from './damage.js';
 import { SkidMarks } from './skids.js';
 import { CONDITIONS, pickConditions, startFuel, buildPitBox, Rain, TANK, FUEL_PER_LAP_GP } from './race.js';
@@ -154,6 +154,8 @@ export class Game {
     const T = this.T;
     for (const m of [this.playerMesh, ...(this.aiMeshes ?? [])]) if (m) repair(m);
     this.skids?.clear();
+    this._dying = false;
+    if (this.playerMesh) this.playerMesh.position.y = 0;
     // player in PLAYER_SLOT, AI fill the others in livery order
     const order = [0, 1, 2, 3, 4, 5];
     const ps = GRID_SLOT(PLAYER_SLOT);
@@ -209,7 +211,7 @@ export class Game {
       this.keys.add(k);
       if (k === 'c' && !this.free.on) this.camMode = (this.camMode + 1) % 3;
       if (k === 'r') this.player.resetToTrack();
-      if (k === 'enter' && this.state === 'finished') this.resetRace();
+      if (k === 'enter' && (this.state === 'finished' || this.state === 'retired')) this.resetRace();
       if (k === 'm') this.toggleMute();
       if (k === 'o') this.useAO = !this.useAO;
       if (k === 'p') this.togglePause();
@@ -370,8 +372,10 @@ export class Game {
           r.setPixelRatio(1);
           this.resize();
         } else this.opts.mirror = false;
-        this.message = 'GRAPHICS LOWERED FOR SPEED';
-        this.msgTimer = 2;
+        if (this.state === 'racing') {
+          this.message = 'GRAPHICS LOWERED FOR SPEED';
+          this.msgTimer = 2;
+        }
       }
     }
   }
@@ -437,6 +441,12 @@ export class Game {
 
     if (racing) {
       this._pitPlayer(dt, inp);
+      const w = Math.max(0, ((this.player.damage ?? 0) - 0.6) / 0.4);
+      if (w > 0) {
+        // bent steering: pulls to one side and twitches
+        const t = performance.now() * 0.001;
+        inp.steer = Math.max(-1, Math.min(1, inp.steer + (0.12 + Math.sin(t * 5.3) * 0.1) * w));
+      }
       this.player.update(dt, inp);
       this._wear(dt, inp);
     } else {
@@ -449,6 +459,12 @@ export class Game {
       ...this.ais.map((a) => ({ dist: a.dist, off: a.off, v: a.v }))
     ];
     if (racing) this._pitAI(dt);
+    for (const ai of this.ais)
+      if ((ai.damage ?? 0) >= 0.999) {
+        // wrecked: coast to a stop at the side of the road
+        ai.speedCap = Math.max(0, (ai.v ?? 0) - 12 * dt);
+        ai.laneOverride = Math.sign(ai.off || 1) * (TRACK_WIDTH / 2 - 1.3);
+      }
     this.ais.forEach((ai, k) => ai.update(dt, racing, cars.filter((_, j) => j !== k + 1)));
     this._collisions(dt);
 
@@ -482,6 +498,31 @@ export class Game {
     pm.rotation.y = this.player.h;
     pm.rotation.z = -this.player.steer * Math.min(1, Math.abs(this.player.speed) / 40) * 0.05;
     animateWheels(pm, this.player.speed, this.player.steer, dt);
+    {
+      // heavy damage: the body lurches and rocks on bent suspension
+      const P = this.player;
+      const w = Math.max(0, ((P.damage ?? 0) - 0.6) / 0.4);
+      if (w > 0) {
+        const t = performance.now() * 0.001;
+        const sp = Math.min(1, Math.abs(P.speed) / 20);
+        pm.rotation.z += (Math.sin(t * 9.1) * 0.035 + Math.sin(t * 3.7) * 0.025) * w * (0.3 + sp);
+        pm.rotation.x = (Math.sin(t * 7.3) * 0.02 + Math.sin(t * 2.1) * 0.015) * w * (0.3 + sp);
+        pm.position.y = Math.abs(Math.sin(t * 8.2)) * 0.05 * w * sp;
+      } else pm.rotation.x = 0;
+      // destroyed: engine dead, the race is over for us once we've rolled to a stop
+      if ((P.damage ?? 0) >= 0.999 && this.state === 'racing') {
+        if (!this._dying) {
+          this._dying = true;
+          this.message = 'ENGINE DEAD';
+          this.msgTimer = 3;
+        }
+        if (Math.abs(P.speed) < 0.8) {
+          this.state = 'retired';
+          this.finalPos = null;
+          this.message = '';
+        }
+      }
+    }
     if (this.opts.skids) {
       const P = this.player;
       const spinning = inp.throttle > 0.9 && Math.abs(P.speed) < 9 && racing; // launch wheelspin
@@ -795,7 +836,7 @@ export class Game {
       L.pitch -= L.pitch * k;
     }
     // impact shake decays smoothly
-    if (P.lastHit > 3) this.shakeAmp = Math.max(this.shakeAmp, Math.min(0.35, P.lastHit * 0.02));
+    if (P.lastHit > 9) this.shakeAmp = Math.max(this.shakeAmp, Math.min(0.18, (P.lastHit - 9) * 0.012));
     this.shakeAmp *= Math.exp(-dt * 7);
 
     const h = P.h + L.yaw;
@@ -840,12 +881,12 @@ export class Game {
     }
     cam.lookAt(look);
     const fov = this.camMode === 1 ? 72 + Math.min(8, Math.abs(P.speed) * 0.12) : 62 + Math.min(16, Math.abs(P.speed) * 0.22);
-    // a little buffeting at high speed
-    const buf = Math.max(0, Math.abs(P.speed) - 30) * 0.0012 * (this.camMode === 2 ? 0 : 1);
-    if (buf > 0) {
-      const t2 = performance.now() * 0.03;
-      cam.position.y += Math.sin(t2 * 3.1) * buf;
-      cam.position.x += Math.sin(t2 * 2.3) * buf * 0.6;
+    // a badly damaged car (60%+) shakes itself to bits: the view judders with speed
+    const wob = Math.max(0, ((P.damage ?? 0) - 0.6) / 0.4) * Math.min(1, Math.abs(P.speed) / 25) * (this.camMode === 2 ? 0.3 : 1);
+    if (wob > 0) {
+      const t2 = performance.now() * 0.001;
+      cam.position.y += (Math.sin(t2 * 17) * 0.06 + Math.sin(t2 * 6.3) * 0.08) * wob;
+      cam.position.x += Math.sin(t2 * 11.7) * 0.07 * wob;
     }
     if (Math.abs(cam.fov - fov) > 0.1) {
       cam.fov += (fov - cam.fov) * Math.min(1, dt * 3);

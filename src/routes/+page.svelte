@@ -428,7 +428,7 @@
         <div class="gauge">
           <span class="lbl">DAMAGE</span>
           <div class="fuelbar"><span style="width:{Math.round(hud.damage * 100)}%; background:{dmgCol(hud.damage)}"></span></div>
-          <span class="val">{Math.round(hud.damage * 100)}%{hud.damage > 0.05 ? ' · −' + Math.round(hud.damage * 40) + '% power' : ''}</span>
+          <span class="val">{hud.damage >= 0.999 ? 'DESTROYED' : Math.round(hud.damage * 100) + '%' + (hud.damage > 0.05 ? ' · −' + Math.round(85 * hud.damage ** 1.6) + '% power' : '')}</span>
         </div>
       {/if}
       <div class="cond">{hud.conditions}</div>
@@ -443,7 +443,7 @@
     </div>
   {/if}
   <button class="menubtn" class:attop={showTouch} onclick={() => game?.togglePause()} aria-label={hud.paused ? 'Resume' : 'Pause'}>{hud.paused ? '▶ Resume' : '❚❚ Pause'}</button>
-  {#if hud.paused && hud.state !== 'finished'}
+  {#if hud.paused && hud.state !== 'finished' && hud.state !== 'retired'}
     <div class="pausebox" role="dialog" aria-label="Paused">
       <h2>PAUSED</h2>
       <p class="dim">You can still drag and zoom to look around.</p>
@@ -452,7 +452,7 @@
       <button class="ghost" onclick={backToMenu}>Back to menu</button>
     </div>
   {/if}
-  {#if showTouch && hud.state !== 'finished'}
+  {#if showTouch && hud.state !== 'finished' && hud.state !== 'retired'}
     <div class="touch left">
       <button aria-label="Steer left" onpointerdown={() => press('arrowleft', true)} onpointerup={() => press('arrowleft', false)} onpointerleave={() => press('arrowleft', false)} onpointercancel={() => press('arrowleft', false)}>◀</button>
       <button aria-label="Steer right" onpointerdown={() => press('arrowright', true)} onpointerup={() => press('arrowright', false)} onpointerleave={() => press('arrowright', false)} onpointercancel={() => press('arrowright', false)}>▶</button>
@@ -465,6 +465,16 @@
     <div class="touch top">
       <button aria-label="Change camera" onclick={() => tap('c')}>CAM</button>
       <button aria-label="Reset car to track" onclick={() => tap('r')}>RESET</button>
+    </div>
+  {/if}
+  {#if hud.state === 'retired'}
+    <div class="finish">
+      <h2>Retired — car destroyed</h2>
+      <p>The engine's dead. Out after {fmt(hud.raceTime)}.</p>
+      <p class="dim">
+        <button class="link" onclick={() => tap('Enter')}>Race again</button> ·
+        <button class="link" onclick={backToMenu}>Menu</button>
+      </p>
     </div>
   {/if}
   {#if hud.state === 'finished'}
@@ -498,12 +508,12 @@
   <div class="menu">
     <header class="hero" class:short={page !== 'race'}>
       <nav class="topbar">
-        <button class="logo" onclick={() => (page = 'race')} aria-label="Home">
-          <svg class="flag" viewBox="0 0 64 40" aria-hidden="true">
-            <path d="M4 34 L18 6 L60 6 L46 34 Z" fill="none" stroke="#fff" stroke-width="3" />
-            <path d="M21 9h6l-3 6h-6zM33 9h6l-3 6h-6zM45 9h6l-3 6h-6zM27 15h6l-3 6h-6zM39 15h6l-3 6h-6zM51 15h6l-3 6h-6zM18 21h6l-3 6h-6zM30 21h6l-3 6h-6zM42 21h6l-3 6h-6zM24 27h6l-3 6h-6zM36 27h6l-3 6h-6z" fill="#fff" />
+        <button class="logo" onclick={() => (page = 'race')} aria-label="Wellington Street Races — home">
+          <svg class="wordmark" viewBox="0 0 380 100" aria-hidden="true">
+            <text x="6" y="44" class="wm-top" textLength="366" lengthAdjust="spacingAndGlyphs">WELLINGTON</text>
+            <text x="100" y="77" class="wm-bot" textLength="272" lengthAdjust="spacingAndGlyphs">STREET RACES</text>
+            <path d="M44 96 C 140 84, 260 78, 376 82 L 376 85 C 262 83, 150 88, 44 96 Z" fill="#f26b1d" />
           </svg>
-          <span class="words"><b>WATERFRONT 500</b><span>WELLINGTON STREET RACES</span></span>
         </button>
         <div class="navlinks">
           {#each [['race', 'Race'], ['controls', 'Controls'], ['leaderboard', 'Leaderboard'], ['credits', 'Credits']] as [id, label]}
@@ -989,9 +999,24 @@
     display: flex;
     flex-direction: column;
   }
-  .flag {
-    width: 58px;
-    height: 36px;
+  .wordmark {
+    width: 260px;
+    height: auto;
+    display: block;
+  }
+  .wm-top {
+    font: italic 900 44px 'Arial Black', 'Arial', sans-serif;
+    fill: #ffffff;
+  }
+  .wm-bot {
+    font: italic 800 32px 'Arial', sans-serif;
+    fill: #f26b1d;
+    letter-spacing: 1px;
+  }
+  @media (max-width: 700px) {
+    .wordmark {
+      width: 210px;
+    }
   }
   .logo b {
     display: block;

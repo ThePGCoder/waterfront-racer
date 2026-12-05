@@ -93,7 +93,7 @@ export class AICar {
     const lim = TRACK_WIDTH / 2 - 1.4;
     wantOff = Math.max(-lim, Math.min(lim, wantOff));
 
-    target *= 1 - (this.damage ?? 0) * 0.25; // a battered car is slower
+    target *= 1 - 0.6 * Math.min(1, this.damage ?? 0) ** 1.6; // a battered car is slower
     // pit stop: the race sets a speed cap (braking into the box) and a lane to hold
     if (this.speedCap != null) target = Math.min(target, this.speedCap);
     if (this.laneOverride != null) wantOff = this.laneOverride;

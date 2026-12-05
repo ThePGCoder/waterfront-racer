@@ -764,7 +764,10 @@ export class PlayerCar {
     } else this.boost = input.throttle;
     const power = sp.turbo > 0 ? 0.4 + 0.6 * this.boost : 1;
 
-    const health = 1 - (this.damage ?? 0) * 0.4; // crash damage costs power
+    // crash damage costs power, slowly at first then steeply; at 100% the engine is dead
+    const dmg = Math.min(1, this.damage ?? 0);
+    const health = dmg >= 0.999 ? 0 : 1 - 0.85 * dmg ** 1.6;
+    if (dmg >= 0.999) input = { ...input, throttle: 0 };
     const g = this.gripMul ?? 1; // track conditions × tyre wear
     if (this.fuel !== undefined && this.fuel <= 0) input = { ...input, throttle: 0 }; // out of fuel: coasting
     if (input.throttle > 0) vf += sp.accel * power * health * input.throttle * (1 - Math.max(0, vf) / sp.vmax) * dt;
