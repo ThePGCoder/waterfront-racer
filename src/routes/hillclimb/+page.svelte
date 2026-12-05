@@ -5,7 +5,7 @@
   let scene;
   let status=$state('Loading elevation tiles and cars…');
   let hud=$state({speed:0,elapsed:0,progress:0,finished:false,length:0,trees:0,source:'loading'});
-  let trees=$state(true),wire=$state(false),markers=$state(true);
+  let road=$state(true), trees=$state(true),wire=$state(false),markers=$state(true);
   let error=$state('');
   onMount(()=>{
     let cancelled=false;
@@ -38,13 +38,15 @@
     <strong>Hillclimb development tools</strong>
     <p class="status">{status}</p>
     {#if error}<p class="error">{error}</p>{/if}
+    <label>Historical mosaic (approved JPG)<input type="file" accept="image/*" onchange={(e)=>scene?.setHistorical(e.currentTarget.files?.[0])}/></label>
+    <label><input type="checkbox" bind:checked={road} onchange={()=>scene?.setRoad(road)}/> Reconstructed asphalt</label>
     <label><input type="checkbox" bind:checked={trees} onchange={()=>scene?.setTrees(trees)}/> Preview trees</label>
     <label><input type="checkbox" bind:checked={wire} onchange={()=>scene?.setWireframe(wire)}/> Terrain wireframe</label>
     <label><input type="checkbox" bind:checked={markers} onchange={()=>scene?.setMarkers(markers)}/> Provisional timing markers</label>
     <p>Elevation: {hud.source||'loading'} · {hud.trees||0} preview trees</p>
-    <p>W / ↑ accelerate · S / ↓ brake · A,D steer assist · C overhead · R reset</p>
-    <p class="warning"><b>Not yet surveyed:</b> this is a provisional guide route, NOT the verified Alexandra Road centreline. Start/finish are placeholders. Retrolens mosaic and photo-derived trees are not yet installed.</p>
-    <p class="credits">Historical images: Retrolens / LINZ, CC BY 3.0 (pending alignment). Existing terrain source reused from Waterfront Racer.</p>
+    <p>W / ↑ accelerate · S / ↓ brake · A,D steer · C overhead · R reset</p>
+    <p class="warning"><b>Not yet surveyed:</b> this is a provisional guide route, NOT the verified Alexandra Road centreline. Start/finish are placeholders. Load the approved Retrolens mosaic above for approximate projection. Photo-derived trees are pending.</p>
+    <p class="credits">Historical images: Retrolens / LINZ, CC BY 3.0 (approximate alignment). Existing terrain source reused from Waterfront Racer.</p>
   </section>
 </div>
 <style>
