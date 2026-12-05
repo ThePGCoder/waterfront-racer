@@ -99,7 +99,8 @@ export async function submitScore({ initials, time_ms, layout, laps, car, year }
  */
 export async function logVisit(first, count = true) {
   if (!db) return null;
-  const day = new Date().toISOString().slice(0, 10);
+  // the day in New Zealand time (UTC would roll over at 1 pm here)
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland' }).format(new Date());
   const all = doc(db, 'stats', 'visits');
   const today = doc(db, 'stats', `day-${day}`);
   try {
