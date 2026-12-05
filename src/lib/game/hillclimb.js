@@ -109,21 +109,23 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   const detailMat=new THREE.MeshBasicMaterial({map:localTexture,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
   detailMat.onBeforeCompile=s=>{s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>','#include <map_fragment>\n if(vMapUv.x<0.0 || vMapUv.x>1.0 || vMapUv.y<0.0 || vMapUv.y>1.0) discard;');};
   const cityDetail=new THREE.Mesh(detailGeo,detailMat);cityDetail.visible=!!detail;scene.add(cityDetail);
-  let historical=null;
+  let historical=null,historicalOn=true,historicalVersion=0;
   if(opts.historicalUrl)setHistorical(opts.historicalUrl);
   function setHistorical(file){
+    const version=++historicalVersion;
     if(historical){scene.remove(historical);historical.geometry.dispose();historical.material.map.dispose();historical.material.dispose();historical=null;}
     if(!file)return;
     const url=typeof file==='string'?file:URL.createObjectURL(file);
     new THREE.TextureLoader().load(url,tex=>{
       (typeof file!=='string'&&URL.revokeObjectURL(url));tex.colorSpace=THREE.SRGBColorSpace;
+      if(version!==historicalVersion){tex.dispose();return;}
       const g=geom.clone(),p=g.attributes.position,uv=[];
       // Invert the same approximate photo-to-GPS transform used by the traced road.
       for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i);const lx=cr*x-sr*z+GEO.t[0],lz=sr*x+cr*z+GEO.t[1];const lon=GEO.origin.lon+lx/mLon,lat=GEO.origin.lat-lz/mLat;const X=(lon-startGps[0])*mLon,Y=(startGps[1]-lat)*mLat;const u=(a*X+b*Y)/(a*a+b*b)+photoStart[0],v=(-b*X+a*Y)/(a*a+b*b)+photoStart[1];uv.push(u/1500,1-v/(1500*tex.image.height/tex.image.width));p.setY(i,p.getY(i)+0.12);}
       g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
       const mat=new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide,transparent:true});
       mat.onBeforeCompile=s=>{s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>','#include <map_fragment>\n if(vMapUv.x<0.0 || vMapUv.x>1.0 || vMapUv.y<0.0 || vMapUv.y>1.0) discard;');};
-      historical=new THREE.Mesh(g,mat);scene.add(historical);
+      historical=new THREE.Mesh(g,mat);historical.visible=historicalOn;scene.add(historical);
     },undefined,()=>(typeof file!=='string'&&URL.revokeObjectURL(url)));
   }
   const verts=[],uvs=[],ind=[],halfWidth=4.5;
@@ -264,7 +266,7 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
     setHistorical,
     setLandscape(v){city.visible=v;cityDetail.visible=v&&!!detail&&satelliteOn;},
     setSatellite(v){satelliteOn=v;cityDetail.visible=v&&city.visible&&!!detail;for(const mesh of [city,terrainMesh]){mesh.material.map=v?(mesh===terrainMesh?localTexture:satelliteTexture):null;mesh.material.color.set(v&&satelliteTexture?'#ffffff':'#667b65');mesh.material.needsUpdate=true;}},
-    setHistoricalVisible(v){if(historical)historical.visible=v;},
+    setHistoricalVisible(v){historicalOn=v;if(historical)historical.visible=v;},
     setRoad(v){road.visible=v;},
     setTrees(v){trees.visible=v;stems.visible=v;},
     setWireframe(v){terrainMesh.material.wireframe=v;terrainMesh.material.needsUpdate=true;},
