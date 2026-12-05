@@ -88,6 +88,33 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   geom.computeVertexNormals();
   const terrainMesh=new THREE.Mesh(geom,new THREE.MeshStandardMaterial({color:'#607d45',roughness:1,wireframe:!!opts.wireframe,side:THREE.DoubleSide}));
   scene.add(terrainMesh);
+  const imagery=terrain.imagery?.far||terrain.imagery?.near;
+  const satelliteUV=[];
+  for(let i=0;i<pos.count;i++) satelliteUV.push(...(imagery?.uvOf(pos.getX(i),pos.getZ(i))||[0,0]));
+  const satelliteTexture=imagery?new THREE.CanvasTexture(imagery.canvas):null;
+  if(satelliteTexture){satelliteTexture.colorSpace=THREE.SRGBColorSpace;geom.setAttribute('uv',new THREE.Float32BufferAttribute(satelliteUV,2));terrainMesh.material.map=satelliteTexture;terrainMesh.material.color.set('#ffffff');}
+  // Broad city context using the existing satellite and DEM loader.
+  const cityGeo=new THREE.PlaneGeometry(12000,12000,180,180);cityGeo.rotateX(-Math.PI/2);
+  const cp=cityGeo.attributes.position,cu=[];
+  for(let i=0;i<cp.count;i++){const x=cp.getX(i)+midpoint.x,z=cp.getZ(i)+midpoint.z;cp.setXYZ(i,x,(terrain.farElevation(x,z)??0)-2,z);cu.push(...(imagery?.uvOf(x,z)||[0,0]));}
+  cityGeo.setAttribute('uv',new THREE.Float32BufferAttribute(cu,2));cityGeo.computeVertexNormals();
+  const city=new THREE.Mesh(cityGeo,new THREE.MeshStandardMaterial({map:satelliteTexture,color:satelliteTexture?'#ffffff':'#667b65',roughness:1}));scene.add(city);
+  let historical=null;
+  function setHistorical(file){
+    if(historical){scene.remove(historical);historical.geometry.dispose();historical.material.map.dispose();historical.material.dispose();historical=null;}
+    if(!file)return;
+    const url=URL.createObjectURL(file);
+    new THREE.TextureLoader().load(url,tex=>{
+      URL.revokeObjectURL(url);tex.colorSpace=THREE.SRGBColorSpace;
+      const g=geom.clone(),p=g.attributes.position,uv=[];
+      // Invert the same approximate photo-to-GPS transform used by the traced road.
+      for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i);const lx=cr*x-sr*z+GEO.t[0],lz=sr*x+cr*z+GEO.t[1];const lon=GEO.origin.lon+lx/mLon,lat=GEO.origin.lat-lz/mLat;const X=(lon-startGps[0])*mLon,Y=(startGps[1]-lat)*mLat;const u=(a*X+b*Y)/(a*a+b*b)+photoStart[0],v=(-b*X+a*Y)/(a*a+b*b)+photoStart[1];uv.push(u/1500,1-v/(1500*tex.image.height/tex.image.width));p.setY(i,p.getY(i)+0.12);}
+      g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+      const mat=new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide,transparent:true});
+      mat.onBeforeCompile=s=>{s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>','#include <map_fragment>\n if(vMapUv.x<0.0 || vMapUv.x>1.0 || vMapUv.y<0.0 || vMapUv.y>1.0) discard;');};
+      historical=new THREE.Mesh(g,mat);scene.add(historical);
+    },undefined,()=>URL.revokeObjectURL(url));
+  }
   const verts=[],uvs=[],ind=[],halfWidth=4.5;
   for(let i=0;i<path.length;i++){
     const p=path[i],a=path[Math.max(i-1,0)],b=path[Math.min(i+1,path.length-1)];
@@ -213,9 +240,11 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   raf=requestAnimationFrame(animate);
   return {
     reset,
+    setHistorical,
+    setRoad(v){road.visible=v;},
     setTrees(v){trees.visible=v;stems.visible=v;},
     setWireframe(v){terrainMesh.material.wireframe=v;terrainMesh.material.needsUpdate=true;},
     setMarkers(v){marker1.visible=v;marker2.visible=v;startLine.visible=v;finishLine.visible=v;},
-    dispose(){audio?.close();disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();for(const obj of [geom,roadGeo,markingGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
+    dispose(){audio?.close();disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();satelliteTexture?.dispose();cityGeo.dispose();for(const obj of [geom,roadGeo,markingGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
   };
 }
