@@ -965,7 +965,9 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
       const parked = [];
       for (const cp of CARPARKS) {
         if (cp.until && year > cp.until) continue;
-        const ring = keepClear(cp.px.map(([u, v]) => PX(u, v)));
+        // cut the pad back to the barrier line (the circuit runs straight through some of them)
+        const ring = clearOrNull(cp.px.map(([u, v]) => PX(u, v)));
+        if (!ring) continue;
         // bay direction from the longest edge
         let best = 0;
         let ang = 0;
@@ -1006,17 +1008,44 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
               const b = m + off;
               const x = a * e1[0] + b * e2[0];
               const z = a * e1[1] + b * e2[1];
-              if (!pointInPoly(x, z, ring) || inBuilding(x, z) || T.distTo(x, z) < W / 2 + 3.5) continue;
+              if (!pointInPoly(x, z, ring) || inBuilding(x, z) || T.distTo(x, z) < W / 2 + 6) continue;
               parked.push([x, z, ang + Math.PI / 2 + (off > MOD / 2 ? Math.PI : 0)]);
             }
       }
       if (parked.length) {
-        const body = new THREE.BoxGeometry(1.7, 0.72, 4.3);
-        body.translate(0, 0.62, 0);
-        const cab = new THREE.BoxGeometry(1.42, 0.5, 2.1);
-        cab.translate(0, 1.22, -0.25);
-        const carG = mergeGeometries([body, cab], false);
-        const cars = new THREE.InstancedMesh(carG, new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.3 }), parked.length);
+        // a late-80s saloon: body, bonnet and boot lines, glasshouse (dark), wheels, bumpers, lights
+        const shaded = (g, v) => {
+          const n = g.attributes.position.count;
+          const c = new Float32Array(n * 3).fill(v);
+          g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+          return g.index ? g.toNonIndexed() : g;
+        };
+        const bx = (w, h, d, x, y, z, v) => {
+          const g = new THREE.BoxGeometry(w, h, d);
+          g.translate(x, y, z);
+          return shaded(g, v);
+        };
+        const parts = [
+          bx(1.7, 0.5, 4.35, 0, 0.58, 0, 1), // lower body
+          bx(1.66, 0.12, 1.25, 0, 0.88, 1.5, 1), // bonnet
+          bx(1.66, 0.12, 0.85, 0, 0.88, -1.72, 1), // boot
+          bx(1.5, 0.5, 2.15, 0, 1.15, -0.18, 0.16), // glasshouse
+          bx(1.44, 0.06, 1.9, 0, 1.43, -0.18, 1), // roof skin
+          bx(1.74, 0.16, 0.12, 0, 0.45, 2.2, 0.35), // bumpers
+          bx(1.74, 0.16, 0.12, 0, 0.45, -2.2, 0.35),
+          bx(0.36, 0.13, 0.04, -0.6, 0.68, 2.19, 2.2), // headlamps (bright)
+          bx(0.36, 0.13, 0.04, 0.6, 0.68, 2.19, 2.2),
+          bx(0.4, 0.12, 0.04, -0.58, 0.7, -2.19, 0.9), // tail lamps
+          bx(0.4, 0.12, 0.04, 0.58, 0.7, -2.19, 0.9)
+        ];
+        for (const [x, z] of [[-0.78, 1.35], [0.78, 1.35], [-0.78, -1.32], [0.78, -1.32]]) {
+          const w = new THREE.CylinderGeometry(0.31, 0.31, 0.2, 12);
+          w.rotateZ(Math.PI / 2);
+          w.translate(x, 0.31, z);
+          parts.push(shaded(w, 0.07));
+        }
+        const carG = mergeGeometries(parts, false);
+        const cars = new THREE.InstancedMesh(carG, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.3 }), parked.length);
         const PAINT = ['#b8b8b2', '#7a1f1f', '#1e3554', '#d8d4c8', '#2f4a32', '#b9a77c', '#5b5f63', '#8c2a1a', '#e8e4da', '#3b2e28'];
         const m4 = new THREE.Matrix4();
         const q = new THREE.Quaternion();

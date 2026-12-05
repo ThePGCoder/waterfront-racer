@@ -6,17 +6,156 @@
   import { MODELS, LIVERIES } from '$lib/game/car.js';
   import { loadCarModels, makeCar } from '$lib/game/carmodels.js';
   import { loadTerrain } from '$lib/game/terrain.js';
-  import { YEARS, WINNERS, LAYOUTS, layoutForYear } from '$lib/game/track.js';
+  import { YEARS, WINNERS, LAYOUTS, layoutForYear, Track } from '$lib/game/track.js';
 
   let canvas;
   let mapCanvas;
-  let previewCanvas;
+  let previewCanvas = $state(null);
   let hud = $state(null);
   let inMenu = $state(true);
   let year = $state(1990);
   let model = $state('m3');
   let game;
   let outline = [];
+
+  // ---------------- menu pages, race settings (kept on this device) ----------------
+  let page = $state('race'); // race | controls | leaderboard | credits
+  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto' };
+  let settings = $state({ ...DEFAULTS });
+  try {
+    Object.assign(settings, JSON.parse(localStorage.getItem('w500-settings') ?? '{}'));
+  } catch {
+    /* first visit, or storage blocked */
+  }
+  $effect(() => {
+    const snap = JSON.stringify(settings);
+    try {
+      localStorage.setItem('w500-settings', snap);
+    } catch {
+      /* private mode */
+    }
+  });
+  const LAP_OPTIONS = [1, 2, 3, 5, 10];
+  // circuit: 'year' = the one raced that year, or any of the three layouts
+  let circuit = $state('year');
+  const layoutKey = $derived(circuit === 'year' ? layoutForYear(year) : circuit);
+  // track map for the home page (sampled centreline, drawn as an SVG path)
+  const mapCache = {};
+  function trackPath(key) {
+    if (mapCache[key]) return mapCache[key];
+    const T = new Track(key);
+    const pts = [];
+    for (let i = 0; i < T.samples.length; i += 4) pts.push(proj(T.samples[i].x, T.samples[i].z));
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const sc = Math.min(280 / (x1 - x0), 380 / (y1 - y0));
+    const ox = (300 - (x1 - x0) * sc) / 2;
+    const oy = (400 - (y1 - y0) * sc) / 2;
+    const P = pts.map(([a, b]) => [ox + (a - x0) * sc, oy + (b - y0) * sc]);
+    const d = 'M' + P.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join('L') + 'Z';
+    const lengthKm = (T.length / 1000).toFixed(2);
+    return (mapCache[key] = { d, start: P[0], lengthKm, corners: T.corners.length });
+  }
+  const trackMap = $derived(trackPath(layoutKey));
+
+  // touch controls: on phones and tablets (or forced on/off from the Controls page)
+  let coarse = $state(false);
+  const showTouch = $derived(settings.touch === 'on' || (settings.touch === 'auto' && coarse));
+  function press(key, down) {
+    if (!game) return;
+    if (down) game.keys.add(key);
+    else game.keys.delete(key);
+    game.audio?.resume();
+  }
+  const tap = (key) => window.dispatchEvent(new KeyboardEvent('keydown', { key }));
+
+  // ---------------- all-time leaderboard (shared when the server has a database) ----------------
+  let board = $state({ layout: 'grandprix', laps: 3, rows: [], shared: null, loading: false });
+  const localBoard = () => {
+    try {
+      return JSON.parse(localStorage.getItem('w500-board') ?? '[]');
+    } catch {
+      return [];
+    }
+  };
+  async function loadBoard() {
+    board.loading = true;
+    let rows = null;
+    try {
+      const r = await fetch(`/api/leaderboard?layout=${board.layout}&laps=${board.laps}`);
+      const j = await r.json();
+      if (j.configured) rows = j.rows;
+    } catch {
+      /* offline / no server */
+    }
+    board.shared = rows !== null;
+    board.rows =
+      rows ??
+      localBoard()
+        .filter((e) => e.layout === board.layout && e.laps === board.laps)
+        .sort((a, b) => a.time_ms - b.time_ms)
+        .slice(0, 20);
+    board.loading = false;
+  }
+  $effect(() => {
+    if (page === 'leaderboard') {
+      void board.layout;
+      void board.laps;
+      loadBoard();
+    }
+  });
+  let initials = $state('');
+  let submitted = $state(null); // { rank, shared }
+  async function submitScore() {
+    const ini = initials.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
+    if (ini.length !== 3 || !hud) return;
+    const entry = { initials: ini, time_ms: Math.round(hud.raceTime * 1000), layout: hud.layout, laps: hud.laps, car: model, year, created_at: new Date().toISOString() };
+    try {
+      const all = localBoard();
+      all.push(entry);
+      localStorage.setItem('w500-board', JSON.stringify(all.slice(-500)));
+      localStorage.setItem('w500-initials', ini);
+    } catch {
+      /* storage blocked */
+    }
+    let rank = null;
+    let shared = false;
+    try {
+      const r = await fetch('/api/leaderboard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entry) });
+      if (r.ok) {
+        rank = (await r.json()).rank;
+        shared = true;
+      }
+    } catch {
+      /* no server */
+    }
+    if (rank == null) rank = 1 + localBoard().filter((e) => e.layout === entry.layout && e.laps === entry.laps && e.time_ms < entry.time_ms).length;
+    submitted = { rank, shared };
+  }
+
+  // ---------------- visitor log ----------------
+  let visits = $state(null);
+  async function logVisit() {
+    try {
+      let vid = localStorage.getItem('w500-vid');
+      const first = !vid;
+      if (!vid) {
+        vid = crypto.randomUUID();
+        localStorage.setItem('w500-vid', vid);
+      }
+      let j = await (await fetch('/api/visits')).json();
+      if (!j.configured) return;
+      if (!sessionStorage.getItem('w500-logged')) {
+        sessionStorage.setItem('w500-logged', '1');
+        await fetch('/api/visits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vid, first }) });
+        j = await (await fetch('/api/visits')).json();
+      }
+      visits = j;
+    } catch {
+      /* no server */
+    }
+  }
 
   const fmt = (t) => {
     if (t == null) return '--:--.---';
@@ -141,7 +280,14 @@
     game = new Game(canvas, (h) => {
       hud = h;
       drawMap(h.map);
-    }, { year, model, terrain });
+    }, { year, model, terrain, layout: layoutKey, laps: settings.laps, damage: settings.damage, collisions: settings.collisions, mirror: settings.mirror, skids: settings.skids });
+    game.useAO = settings.shading;
+    submitted = null;
+    try {
+      initials = localStorage.getItem('w500-initials') ?? '';
+    } catch {
+      /* storage blocked */
+    }
     outline = game.outline();
     setupMap(outline);
     window.__game = game;
@@ -152,11 +298,17 @@
     game = null;
     hud = null;
     inMenu = true;
-    requestAnimationFrame(startPreview);
   }
 
+  // the turntable lives on the Race page only
+  $effect(() => {
+    if (inMenu && page === 'race' && previewCanvas) startPreview();
+    else stopPreview();
+  });
+
   onMount(() => {
-    startPreview();
+    coarse = matchMedia('(pointer: coarse)').matches;
+    logVisit();
     const esc = (e) => {
       if (e.key === 'Escape' && !inMenu) backToMenu();
     };
@@ -208,104 +360,301 @@
   {#if hud.message}
     <div class="message">{hud.message}</div>
   {/if}
+  {#if hud.mirror}
+    <div class="mirror" aria-hidden="true"></div>
+  {/if}
+  <button class="menubtn" class:attop={showTouch} onclick={backToMenu} aria-label="Back to menu">☰ Menu</button>
+  {#if showTouch && hud.state !== 'finished'}
+    <div class="touch left">
+      <button aria-label="Steer left" onpointerdown={() => press('arrowleft', true)} onpointerup={() => press('arrowleft', false)} onpointerleave={() => press('arrowleft', false)} onpointercancel={() => press('arrowleft', false)}>◀</button>
+      <button aria-label="Steer right" onpointerdown={() => press('arrowright', true)} onpointerup={() => press('arrowright', false)} onpointerleave={() => press('arrowright', false)} onpointercancel={() => press('arrowright', false)}>▶</button>
+    </div>
+    <div class="touch right">
+      <button class="small hb" aria-label="Handbrake" onpointerdown={() => press(' ', true)} onpointerup={() => press(' ', false)} onpointerleave={() => press(' ', false)} onpointercancel={() => press(' ', false)}>HB</button>
+      <button class="brake" aria-label="Brake" onpointerdown={() => press('arrowdown', true)} onpointerup={() => press('arrowdown', false)} onpointerleave={() => press('arrowdown', false)} onpointercancel={() => press('arrowdown', false)}>BRAKE</button>
+      <button class="gas" aria-label="Accelerate" onpointerdown={() => press('arrowup', true)} onpointerup={() => press('arrowup', false)} onpointerleave={() => press('arrowup', false)} onpointercancel={() => press('arrowup', false)}>GAS</button>
+    </div>
+    <div class="touch top">
+      <button aria-label="Change camera" onclick={() => tap('c')}>CAM</button>
+      <button aria-label="Reset car to track" onclick={() => tap('r')}>RESET</button>
+    </div>
+  {/if}
   {#if hud.state === 'finished'}
     <div class="finish">
       <h2>Chequered flag — P{hud.position}</h2>
-      <p>Best lap {fmt(hud.bestLap)}</p>
-      <p class="dim"><kbd>Enter</kbd> race again · <kbd>Esc</kbd> menu</p>
+      <p>Race {fmt(hud.raceTime)} · best lap {fmt(hud.bestLap)} · {hud.laps} {hud.laps === 1 ? 'lap' : 'laps'}</p>
+      {#if submitted}
+        <p><b>#{submitted.rank}</b> on the {submitted.shared ? 'all-time' : 'this device\'s'} leaderboard</p>
+      {:else}
+        <form class="initials" onsubmit={(e) => (e.preventDefault(), submitScore())}>
+          <label for="ini">Your initials</label>
+          <input id="ini" maxlength="3" bind:value={initials} oninput={() => (initials = initials.toUpperCase().replace(/[^A-Z]/g, ''))} onkeydown={(e) => e.stopPropagation()} autocomplete="off" />
+          <button type="submit" disabled={initials.length !== 3}>Save time</button>
+        </form>
+      {/if}
+      <p class="dim">
+        <button class="link" onclick={() => tap('Enter')}>Race again</button> ·
+        <button class="link" onclick={backToMenu}>Menu</button>
+      </p>
     </div>
   {/if}
 {/if}
 
 {#if inMenu}
   <div class="menu">
-    <header class="hero">
+    <header class="hero" class:short={page !== 'race'}>
       <nav class="topbar">
-        <div class="logo">
+        <button class="logo" onclick={() => (page = 'race')} aria-label="Home">
           <svg class="flag" viewBox="0 0 64 40" aria-hidden="true">
             <path d="M4 34 L18 6 L60 6 L46 34 Z" fill="none" stroke="#fff" stroke-width="3" />
-            {#each [0, 1, 2, 3] as i}
-              <rect x={20 + i * 10} y="8" width="5" height="6" fill="#fff" transform="skewX(-26)" />
-              <rect x={25 + i * 10} y="14" width="5" height="6" fill="#fff" transform="skewX(-26)" />
-              <rect x={20 + i * 10} y="20" width="5" height="6" fill="#fff" transform="skewX(-26)" />
-              <rect x={25 + i * 10} y="26" width="5" height="6" fill="#fff" transform="skewX(-26)" />
-            {/each}
+            <path d="M21 9h6l-3 6h-6zM33 9h6l-3 6h-6zM45 9h6l-3 6h-6zM27 15h6l-3 6h-6zM39 15h6l-3 6h-6zM51 15h6l-3 6h-6zM18 21h6l-3 6h-6zM30 21h6l-3 6h-6zM42 21h6l-3 6h-6zM24 27h6l-3 6h-6zM36 27h6l-3 6h-6z" fill="#fff" />
           </svg>
-          <div>
-            <b>WATERFRONT 500</b>
-            <span>WELLINGTON STREET RACES</span>
-          </div>
-        </div>
-        <div class="navlinks"><span class="on">Race</span><span>Hill Climb</span><span>Port Road</span></div>
-      </nav>
-      <div class="herotext">
-        <p class="eyebrow">— WELLINGTON HARBOUR —</p>
-        <h1>STREET RACES</h1>
-        <p class="tagline">THE CAPITAL'S ICONIC CIRCUIT</p>
-        <p class="pill">JERVOIS QUAY · 1985–1996 · TOURING CARS</p>
-      </div>
-      <div class="facts">
-        <div><b>Wellington Waterfront</b><span>Historic street racing</span></div>
-        <div><b>{layout.name}</b><span>{layout.era}</span></div>
-        <div><b>Winners {year}</b><span>{WINNERS[year]}</span></div>
-      </div>
-    </header>
-
-    <section>
-      <h3>YEAR</h3>
-      <div class="years">
-        {#each YEARS as y}
-          <button class:sel={y === year} onclick={() => (year = y)}>{y}</button>
-        {/each}
-      </div>
-    </section>
-
-    <section class="cars">
-      <h3>CAR</h3>
-      <div class="carrow">
-        <div class="cards">
-          {#each Object.entries(MODELS) as [id, m]}
-            <button class="card" class:sel={id === model} onclick={() => (model = id)}>
-              <b>{m.name}</b>
-              <span>{LIVERIES.find((l) => l.model === id).name}</span>
-              <small>{m.blurb}</small>
-            </button>
+          <span class="words"><b>WATERFRONT 500</b><span>WELLINGTON STREET RACES</span></span>
+        </button>
+        <div class="navlinks">
+          {#each [['race', 'Race'], ['controls', 'Controls'], ['leaderboard', 'Leaderboard'], ['credits', 'Credits']] as [id, label]}
+            <button class:on={page === id} onclick={() => (page = id)}>{label}</button>
           {/each}
         </div>
-        <canvas class="preview" bind:this={previewCanvas}></canvas>
+      </nav>
+      {#if page === 'race'}
+        <div class="herotext">
+          <p class="eyebrow">— WELLINGTON HARBOUR —</p>
+          <h1>STREET RACES</h1>
+          <p class="tagline">THE CAPITAL'S ICONIC CIRCUIT</p>
+          <p class="pill">JERVOIS QUAY · 1985–1996 · TOURING CARS</p>
+        </div>
+        <div class="facts">
+          <div><b>Wellington Waterfront</b><span>Historic street racing</span></div>
+          <div><b>{LAYOUTS[layoutKey].name}</b><span>{LAYOUTS[layoutKey].era}</span></div>
+          <div><b>Winners {year}</b><span>{WINNERS[year]}</span></div>
+        </div>
+      {/if}
+    </header>
+
+    {#if page === 'race'}
+      <div class="racegrid">
+        <div class="pickers">
+          <section>
+            <h3>YEAR</h3>
+            <div class="years">
+              {#each YEARS as y}
+                <button class:sel={y === year} onclick={() => (year = y)}>{y}</button>
+              {/each}
+            </div>
+          </section>
+          <section>
+            <h3>CIRCUIT</h3>
+            <div class="years">
+              <button class:sel={circuit === 'year'} onclick={() => (circuit = 'year')}>As raced in {year}</button>
+              {#each Object.entries(LAYOUTS) as [key, L]}
+                <button class:sel={circuit === key} onclick={() => (circuit = key)}>{L.name} <small>{L.era}</small></button>
+              {/each}
+            </div>
+          </section>
+          <section>
+            <h3>RACE LENGTH</h3>
+            <div class="years">
+              {#each LAP_OPTIONS as n}
+                <button class:sel={settings.laps === n} onclick={() => (settings.laps = n)}>{n} {n === 1 ? 'lap' : 'laps'}</button>
+              {/each}
+            </div>
+          </section>
+        </div>
+        <figure class="trackmap">
+          <svg viewBox="0 0 300 400" role="img" aria-label="Map of the {LAYOUTS[layoutKey].name}">
+            <path d={trackMap.d} fill="none" stroke="#f26b1d" stroke-width="11" stroke-linejoin="round" opacity="0.35" />
+            <path d={trackMap.d} fill="none" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" />
+            <circle cx={trackMap.start[0]} cy={trackMap.start[1]} r="7" fill="#f26b1d" stroke="#fff" stroke-width="2" />
+          </svg>
+          <figcaption><b>{LAYOUTS[layoutKey].name}</b><span>{LAYOUTS[layoutKey].era} · {trackMap.lengthKm} km · {trackMap.corners} named corners</span></figcaption>
+        </figure>
       </div>
-    </section>
 
-    <button class="go" onclick={startRace}>{carsLoaded ? 'RACE →' : 'LOADING CARS…'}</button>
+      <section class="cars">
+        <h3>CAR</h3>
+        <div class="carrow">
+          <div class="cards">
+            {#each Object.entries(MODELS) as [id, m]}
+              <button class="card" class:sel={id === model} onclick={() => (model = id)}>
+                <b>{m.name}</b>
+                <span>{LIVERIES.find((l) => l.model === id).name}</span>
+                <small>{m.blurb}</small>
+              </button>
+            {/each}
+          </div>
+          <canvas class="preview" bind:this={previewCanvas}></canvas>
+        </div>
+      </section>
 
-    <section class="soon">
-      <h3>MORE WELLINGTON EVENTS</h3>
-      <div class="soonrow">
-        <div class="sooncard" style="background-image: url('/menu/hillclimb.jpg')">
-          <div class="shade">
-            <em>Coming soon</em>
-            <p class="eyebrow small">— WELLINGTON —</p>
-            <b>HILL <i>CLIMB</i></b>
-            <span>Mt Victoria · up Alexandra Road to the lookout, against the clock</span>
+      <button class="go" onclick={startRace}>{carsLoaded ? 'RACE →' : 'LOADING CARS…'}</button>
+      <p class="quick">
+        {settings.laps} {settings.laps === 1 ? 'lap' : 'laps'} · damage {settings.damage ? 'on' : 'off'} · collisions {settings.collisions ? 'on' : 'off'} ·
+        <button class="link" onclick={() => (page = 'controls')}>change in Controls</button>
+      </p>
+
+      <section class="soon">
+        <h3>MORE WELLINGTON EVENTS</h3>
+        <div class="soonrow">
+          <div class="sooncard" style="background-image: url('/menu/hillclimb.jpg')">
+            <div class="shade">
+              <em>Coming soon</em>
+              <p class="eyebrow small">— WELLINGTON —</p>
+              <b>HILL <i>CLIMB</i></b>
+              <span>Mt Victoria · up Alexandra Road to the lookout, against the clock</span>
+            </div>
+          </div>
+          <div class="sooncard" style="background-image: url('/menu/portroad.jpg')">
+            <div class="shade">
+              <em>Coming soon</em>
+              <p class="eyebrow small">— WELLINGTON —</p>
+              <b>PORT <i>ROAD</i></b>
+              <span>Waterloo Quay and Aotea Quay, through the port gates</span>
+            </div>
           </div>
         </div>
-        <div class="sooncard" style="background-image: url('/menu/portroad.jpg')">
-          <div class="shade">
-            <em>Coming soon</em>
-            <p class="eyebrow small">— WELLINGTON —</p>
-            <b>PORT <i>ROAD</i></b>
-            <span>Waterloo Quay and Aotea Quay, through the port gates</span>
+      </section>
+    {:else if page === 'controls'}
+      <section class="panel">
+        <h2>Controls</h2>
+        <div class="ctlgrid">
+          <div class="ctl">
+            <h3>KEYBOARD</h3>
+            <dl>
+              <dt><kbd>W</kbd> <kbd>↑</kbd></dt><dd>Throttle</dd>
+              <dt><kbd>S</kbd> <kbd>↓</kbd></dt><dd>Brake / reverse</dd>
+              <dt><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Steer</dd>
+              <dt><kbd>Space</kbd></dt><dd>Handbrake</dd>
+              <dt><kbd>C</kbd></dt><dd>Change camera</dd>
+              <dt><kbd>R</kbd></dt><dd>Put the car back on track</dd>
+              <dt><kbd>M</kbd></dt><dd>Mute</dd>
+              <dt><kbd>O</kbd></dt><dd>Shading on/off</dd>
+              <dt><kbd>P</kbd></dt><dd>1993 photo on/off</dd>
+              <dt><kbd>F</kbd></dt><dd>Free camera (race pauses)</dd>
+              <dt><kbd>Enter</kbd></dt><dd>Race again after the flag</dd>
+              <dt><kbd>Esc</kbd></dt><dd>Back to the menu</dd>
+            </dl>
+          </div>
+          <div class="ctl">
+            <h3>MOUSE</h3>
+            <dl>
+              <dt>Drag</dt><dd>Look around the car</dd>
+              <dt>Wheel</dt><dd>Zoom in and out</dd>
+              <dt>Double-click</dt><dd>Recentre</dd>
+            </dl>
+            <h3>FREE CAMERA</h3>
+            <dl>
+              <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Fly</dd>
+              <dt><kbd>Q</kbd> <kbd>E</kbd></dt><dd>Down / up</dd>
+              <dt><kbd>Shift</kbd></dt><dd>Faster</dd>
+              <dt>Drag · Wheel</dt><dd>Look · flying speed</dd>
+            </dl>
+            <h3>PHONE &amp; TABLET</h3>
+            <dl>
+              <dt>◀ ▶</dt><dd>Steer (bottom left)</dd>
+              <dt>GAS · BRAKE · HB</dt><dd>Bottom right</dd>
+              <dt>CAM · RESET · ☰</dt><dd>Top of the screen</dd>
+              <dt>Drag the view</dt><dd>Look around</dd>
+            </dl>
+            <h3>GAMEPAD</h3>
+            <dl>
+              <dt>Left stick</dt><dd>Steer</dd>
+              <dt>RT · LT · A</dt><dd>Throttle · brake · handbrake</dd>
+            </dl>
+          </div>
+          <div class="ctl">
+            <h3>RACE SETTINGS</h3>
+            <div class="toggles">
+              {#each [['damage', 'Damage', 'Panels crumple, smoke and fire; a damaged car loses power'], ['collisions', 'Collisions', 'Off: you pass through the other cars'], ['mirror', 'Rear-view mirror', 'Strip at the top of the screen'], ['skids', 'Tyre marks', 'Rubber left on the road when you slide'], ['shading', 'Shading', 'Soft contact shadows (turn off on slow devices)']] as [k, label, note]}
+                <label class="tog">
+                  <input type="checkbox" bind:checked={settings[k]} />
+                  <span class="sw" aria-hidden="true"></span>
+                  <span><b>{label}</b><small>{note}</small></span>
+                </label>
+              {/each}
+            </div>
+            <h3>TOUCH CONTROLS</h3>
+            <div class="years">
+              {#each [['auto', 'Auto'], ['on', 'Always'], ['off', 'Never']] as [v, label]}
+                <button class:sel={settings.touch === v} onclick={() => (settings.touch = v)}>{label}</button>
+              {/each}
+            </div>
+            <h3>RACE LENGTH</h3>
+            <div class="years">
+              {#each LAP_OPTIONS as n}
+                <button class:sel={settings.laps === n} onclick={() => (settings.laps = n)}>{n}</button>
+              {/each}
+            </div>
+            <button class="link reset" onclick={() => Object.assign(settings, DEFAULTS)}>Reset to defaults</button>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
+    {:else if page === 'leaderboard'}
+      <section class="panel">
+        <h2>All-time leaderboard</h2>
+        <div class="years">
+          {#each Object.entries(LAYOUTS) as [key, L]}
+            <button class:sel={board.layout === key} onclick={() => (board.layout = key)}>{L.name}</button>
+          {/each}
+        </div>
+        <div class="years" style="margin-top: 8px">
+          {#each LAP_OPTIONS as n}
+            <button class:sel={board.laps === n} onclick={() => (board.laps = n)}>{n} {n === 1 ? 'lap' : 'laps'}</button>
+          {/each}
+        </div>
+        {#if board.shared === false}
+          <p class="note">Showing times saved on this device. The shared board turns on once the site's database is connected.</p>
+        {/if}
+        <table class="board">
+          <thead><tr><th>#</th><th>Driver</th><th>Time</th><th>Car</th><th>Year</th><th>Date</th></tr></thead>
+          <tbody>
+            {#each board.rows as r, k}
+              <tr class:podium={k < 3}>
+                <td>{k + 1}</td>
+                <td class="ini">{r.initials}</td>
+                <td class="t">{fmt(r.time_ms / 1000)}</td>
+                <td>{MODELS[r.car]?.name ?? r.car}</td>
+                <td>{r.year}</td>
+                <td>{new Date(r.created_at).toLocaleDateString('en-NZ')}</td>
+              </tr>
+            {:else}
+              <tr><td colspan="6" class="empty">{board.loading ? 'Loading…' : 'No times yet. Finish a race to set one.'}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </section>
+    {:else if page === 'credits'}
+      <section class="panel credits">
+        <h2>Credits</h2>
+        <p class="made">
+          Made in Wellington by <a href="https://thepgcoder.co.nz" target="_blank" rel="noopener">thePGCoder.co.nz</a>
+        </p>
+        <p>
+          <a class="fb" href="https://www.facebook.com/profile.php?id=61573896930019" target="_blank" rel="noopener">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M13.5 21v-7.5h2.5l.4-3h-2.9V8.6c0-.9.3-1.5 1.5-1.5h1.5V4.4c-.3 0-1.2-.1-2.2-.1-2.2 0-3.7 1.3-3.7 3.8v2.4H8v3h2.6V21h2.9z" /></svg>
+            Follow on Facebook
+          </a>
+        </p>
+        <h3>MAPS &amp; DATA</h3>
+        <ul>
+          <li>1988 and 1993 aerial photos: Retrolens / LINZ, CC BY 3.0 NZ</li>
+          <li>City ground levels: LINZ 2025 Wellington LiDAR DEM, CC BY 4.0</li>
+          <li>Hills: Mapbox Terrain-DEM, or AWS Terrain Tiles (Mapzen, incl. LINZ 8 m DEM)</li>
+          <li>Satellite beyond the old photos: © Mapbox © OpenStreetMap</li>
+          <li>Streets for georeferencing: © OpenStreetMap contributors (ODbL)</li>
+        </ul>
+        <h3>HISTORY</h3>
+        <p class="dim">Circuit layouts and winners from the Wellington 500 street race, Jervois Quay, 1985–1996. Fan-made, not affiliated with any team, manufacturer or event organiser.</p>
+      </section>
+    {/if}
 
-    <p class="terrain">{terrainStatus || 'Loading terrain…'}</p>
-    <p class="keys">
-      <kbd>W</kbd>/<kbd>↑</kbd> throttle · <kbd>S</kbd>/<kbd>↓</kbd> brake · <kbd>A</kbd><kbd>D</kbd> steer ·
-      <kbd>Space</kbd> handbrake · <kbd>C</kbd> camera · <kbd>R</kbd> reset · <kbd>M</kbd> mute · <kbd>O</kbd> shading · <kbd>P</kbd> 1993 photo · <kbd>F</kbd> free camera (WASD, Q/E, Shift, drag, wheel = speed) ·<kbd>Esc</kbd> menu<br />
-      Mouse: drag to look around · wheel to zoom · double-click to recentre
-    </p>
+    <footer class="foot">
+      <span class="terrain">{terrainStatus || 'Loading terrain…'}</span>
+      {#if visits}
+        <span>Visitors: {visits.unique.toLocaleString('en-NZ')} · visits {visits.total.toLocaleString('en-NZ')} · today {visits.today.toLocaleString('en-NZ')}</span>
+      {/if}
+      <span>© thePGCoder</span>
+    </footer>
   </div>
 {/if}
 
@@ -513,6 +862,17 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    background: none;
+    border: 0;
+    color: #fff;
+    cursor: pointer;
+    font-family: inherit;
+    text-align: left;
+    padding: 0;
+  }
+  .words {
+    display: flex;
+    flex-direction: column;
   }
   .flag {
     width: 58px;
@@ -541,13 +901,23 @@
     gap: 28px;
     font-size: 17px;
   }
-  .navlinks span {
+  .navlinks button {
+    background: none;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    color: #fff;
+    font: inherit;
     opacity: 0.85;
-    padding-bottom: 4px;
+    padding: 6px 0 4px;
+    cursor: pointer;
   }
   .navlinks .on {
     opacity: 1;
-    border-bottom: 3px solid var(--orange);
+    border-bottom-color: var(--orange);
+  }
+  .hero.short {
+    min-height: 0;
+    background: linear-gradient(180deg, rgba(8, 18, 38, 0.85), rgba(8, 18, 38, 0.95)), url('/menu/hero-touring.jpg') center 62% / cover no-repeat;
   }
   .herotext {
     padding: 30px 48px 0;
@@ -764,5 +1134,469 @@
     padding: 1px 6px;
     font-size: 13px;
     margin: 0 2px;
+  }
+  /* ---- race page: pickers + track map ---- */
+  .racegrid {
+    width: min(1040px, calc(100% - 40px));
+    display: flex;
+    flex-wrap: wrap;
+    gap: 20px;
+    align-items: flex-start;
+  }
+  .pickers {
+    flex: 999 1 520px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .pickers section {
+    width: auto;
+  }
+  .years button small {
+    font-weight: 400;
+    opacity: 0.75;
+    margin-left: 4px;
+  }
+  .trackmap {
+    flex: 1 1 240px;
+    max-width: 320px;
+    margin: 0;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 10px;
+  }
+  .trackmap svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+  .trackmap figcaption {
+    display: flex;
+    flex-direction: column;
+    font-size: 14px;
+  }
+  .trackmap figcaption span {
+    opacity: 0.75;
+    font-size: 13px;
+  }
+  .quick {
+    margin: -8px 0 0;
+    font-size: 13px;
+    opacity: 0.75;
+  }
+  .link {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: #ffb27d;
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
+  }
+  /* ---- controls / leaderboard / credits ---- */
+  .panel h2 {
+    margin: 0 0 14px;
+    font-size: 34px;
+    font-style: italic;
+    font-weight: 900;
+  }
+  .ctlgrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 18px;
+  }
+  .ctl {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .ctl h3 {
+    margin-top: 14px;
+  }
+  .ctl h3:first-child {
+    margin-top: 0;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 14px;
+    margin: 0;
+    font-size: 15px;
+    align-items: center;
+  }
+  dt {
+    white-space: nowrap;
+  }
+  dd {
+    margin: 0;
+    opacity: 0.85;
+  }
+  .toggles {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .tog {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    cursor: pointer;
+    min-height: 44px;
+  }
+  .tog input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+  }
+  .sw {
+    flex: none;
+    width: 46px;
+    height: 26px;
+    border-radius: 13px;
+    background: #3a4152;
+    position: relative;
+    transition: background 0.15s;
+  }
+  .sw::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    transition: left 0.15s;
+  }
+  .tog input:checked + .sw {
+    background: var(--orange);
+  }
+  .tog input:checked + .sw::after {
+    left: 23px;
+  }
+  .tog input:focus-visible + .sw {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+  }
+  .tog b {
+    display: block;
+    font-size: 15px;
+  }
+  .tog small {
+    display: block;
+    font-size: 12px;
+    opacity: 0.75;
+  }
+  .reset {
+    margin-top: 14px;
+    font-size: 13px;
+  }
+  .note {
+    font-size: 13px;
+    opacity: 0.75;
+  }
+  .board {
+    width: 100%;
+    margin-top: 14px;
+    border-collapse: collapse;
+    font-size: 15px;
+  }
+  .board th {
+    text-align: left;
+    font-size: 12px;
+    letter-spacing: 0.15em;
+    color: var(--orange);
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+  }
+  .board td {
+    padding: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .board .ini {
+    font-weight: 900;
+    letter-spacing: 0.15em;
+  }
+  .board .t {
+    font-variant-numeric: tabular-nums;
+  }
+  .board .podium td:first-child {
+    color: var(--orange);
+    font-weight: 900;
+  }
+  .board .empty {
+    opacity: 0.7;
+    text-align: center;
+    padding: 24px;
+  }
+  .credits a {
+    color: #ffb27d;
+  }
+  .credits .made {
+    font-size: 22px;
+  }
+  .fb {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: #1877f2;
+    color: #fff !important;
+    text-decoration: none;
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-weight: 700;
+  }
+  .credits ul {
+    margin: 0;
+    padding-left: 18px;
+    line-height: 1.7;
+    font-size: 14px;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    justify-content: center;
+    font-size: 12px;
+    opacity: 0.65;
+    padding: 0 16px;
+    text-align: center;
+  }
+  /* ---- in race ---- */
+  .mirror {
+    position: fixed;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: calc(min(30vw, 420px) + 8px);
+    aspect-ratio: 3.2 / 1;
+    height: auto;
+    min-height: calc((min(30vw, 420px) / 3.2) + 8px);
+    border: 4px solid #15171b;
+    border-radius: 10px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+    box-sizing: border-box;
+  }
+  .menubtn {
+    position: fixed;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    background: rgba(8, 18, 38, 0.7);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 6px;
+    padding: 8px 14px;
+    font: inherit;
+    cursor: pointer;
+    z-index: 5;
+  }
+  .touch {
+    position: fixed;
+    display: flex;
+    gap: 12px;
+    z-index: 6;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+  .touch button {
+    width: 84px;
+    height: 84px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.55);
+    background: rgba(8, 18, 38, 0.45);
+    color: #fff;
+    font: inherit;
+    font-size: 26px;
+    font-weight: 900;
+    touch-action: none;
+  }
+  .touch button:active {
+    background: rgba(242, 107, 29, 0.75);
+  }
+  .touch.left {
+    left: 16px;
+    bottom: 22px;
+  }
+  .touch.right {
+    right: 16px;
+    bottom: 22px;
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-areas: 'hb gas' 'brake gas';
+    align-items: end;
+    justify-items: center;
+  }
+  .touch.right .hb {
+    grid-area: hb;
+  }
+  .touch.right .brake {
+    grid-area: brake;
+  }
+  .touch.right .gas {
+    grid-area: gas;
+  }
+  .menubtn.attop {
+    bottom: auto;
+    top: 50%;
+    left: auto;
+    right: 12px;
+    transform: none;
+  }
+  .touch.right .gas {
+    width: 96px;
+    height: 120px;
+    border-radius: 18px;
+    font-size: 18px;
+    background: rgba(30, 120, 50, 0.55);
+  }
+  .touch.right .brake {
+    width: 90px;
+    height: 90px;
+    border-radius: 18px;
+    font-size: 16px;
+    background: rgba(160, 30, 30, 0.55);
+  }
+  .touch.right .small,
+  .touch.top button {
+    width: 64px;
+    height: 48px;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+  .touch.top {
+    left: 12px;
+    top: 50%;
+    flex-direction: column;
+  }
+  .initials {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin: 8px 0;
+  }
+  .initials input {
+    width: 90px;
+    text-align: center;
+    font-size: 26px;
+    font-weight: 900;
+    letter-spacing: 0.3em;
+    text-transform: uppercase;
+    padding: 6px;
+    border-radius: 6px;
+    border: 2px solid #f26b1d;
+    background: #0b1424;
+    color: #fff;
+  }
+  .initials button {
+    background: #f26b1d;
+    color: #fff;
+    border: 0;
+    border-radius: 6px;
+    padding: 10px 16px;
+    font: inherit;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .initials button:disabled {
+    opacity: 0.5;
+  }
+  @media (max-width: 700px) {
+    .topbar {
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 16px;
+    }
+    .navlinks {
+      gap: 16px;
+      font-size: 15px;
+    }
+    .herotext {
+      padding: 16px 20px 0;
+    }
+    .eyebrow,
+    .tagline {
+      font-size: 14px;
+      letter-spacing: 0.25em;
+    }
+    .facts {
+      padding: 0 12px 14px;
+      gap: 8px;
+    }
+    .facts div {
+      padding: 0 10px;
+    }
+    .hero {
+      min-height: 480px;
+    }
+    .pill {
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      padding: 6px 18px;
+    }
+    .facts {
+      margin-top: 18px;
+    }
+    .facts b {
+      font-size: 15px;
+    }
+    .facts span {
+      font-size: 12px;
+    }
+    .touch button {
+      width: 66px;
+      height: 66px;
+    }
+    .touch.right .gas {
+      width: 84px;
+      height: 150px;
+    }
+    .touch.right .brake {
+      width: 80px;
+      height: 80px;
+    }
+    .touch.right .small {
+      width: 80px;
+      height: 56px;
+    }
+    .touch.left {
+      left: 10px;
+      gap: 10px;
+    }
+    .touch.right {
+      right: 10px;
+      gap: 10px;
+    }
+  }
+  /* small screens in a race: compact HUD, speedo above the touch buttons */
+  @media (max-width: 700px), (max-height: 500px) {
+    .hud.tl {
+      transform: scale(0.62);
+      transform-origin: top left;
+    }
+    .hud.br {
+      transform: scale(0.7);
+      transform-origin: bottom right;
+      bottom: 190px !important;
+    }
+    .map {
+      transform: scale(0.55);
+      transform-origin: top right;
+    }
+    .lights {
+      transform: translateX(-50%) scale(0.6) !important;
+      transform-origin: top center;
+    }
+    .mirror {
+      top: 6px;
+    }
   }
 </style>

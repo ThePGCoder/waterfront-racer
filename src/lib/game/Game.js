@@ -9,6 +9,7 @@ import { AICar } from './ai.js';
 import { AudioEngine } from './audio.js';
 import { Track, layoutForYear, SAMPLES } from './track.js';
 import { DamageFX, makeDeformable, repair } from './damage.js';
+import { SkidMarks } from './skids.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -19,7 +20,13 @@ const GRID_SLOT = (k) => ({ dist: -10 - k * 8, off: k % 2 ? 3 : -3 });
 const PLAYER_SLOT = 3;
 
 export class Game {
-  constructor(canvas, onHud, { year = 1990, model = 'm3', terrain = null } = {}) {
+  /**
+   * opts: year, model, terrain, plus race settings from the Controls page —
+   * layout (circuit key, else the one used that year), laps, damage, collisions, mirror, skids
+   */
+  constructor(canvas, onHud, { year = 1990, model = 'm3', terrain = null, layout = null, laps = LAPS, damage = true, collisions = true, mirror = true, skids = true } = {}) {
+    this.opts = { damage, collisions, mirror, skids };
+    this.laps = Math.max(1, Math.min(20, laps | 0 || LAPS));
     this.canvas = canvas;
     this.onHud = onHud;
     this.year = year;
@@ -32,7 +39,7 @@ export class Game {
     // mouse look: yaw/pitch offsets around the car, zoom distance
     this.look = { yaw: 0, pitch: 0, zoom: 1, dragging: false, idle: 99, lx: 0, ly: 0 };
     this.shakeAmp = 0;
-    this.T = new Track(layoutForYear(year));
+    this.T = new Track(layout ?? layoutForYear(year));
 
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true }));
     r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -83,6 +90,9 @@ export class Game {
 
     for (const m of [this.playerMesh, ...this.aiMeshes]) makeDeformable(m);
     this.fx = new DamageFX(scene);
+    this.skids = new SkidMarks(scene);
+    // rear-view mirror: a second camera looking back from the cabin roof
+    this.mirrorCam = new THREE.PerspectiveCamera(42, 3.2, 0.5, 3000);
     this.crowd = world.crowd;
 
     // ambient occlusion: contact shading under cars, at the foot of walls and buildings (O toggles)
@@ -116,6 +126,7 @@ export class Game {
   resetRace() {
     const T = this.T;
     for (const m of [this.playerMesh, ...(this.aiMeshes ?? [])]) if (m) repair(m);
+    this.skids?.clear();
     // player in PLAYER_SLOT, AI fill the others in livery order
     const order = [0, 1, 2, 3, 4, 5];
     const ps = GRID_SLOT(PLAYER_SLOT);
@@ -252,7 +263,34 @@ export class Game {
     else this.step(dt);
     if (this.useAO) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
+    if (this.opts.mirror && !this.free.on && this.camMode !== 2) this._renderMirror();
   };
+
+  /** Rear-view mirror strip, top centre (the HUD draws its frame at the same place). */
+  _renderMirror() {
+    const r = this.renderer;
+    const W = this.canvas.clientWidth;
+    const H = this.canvas.clientHeight;
+    const mw = Math.round(Math.min(W * 0.3, 420));
+    const mh = Math.round(mw / 3.2);
+    const top = 12;
+    const P = this.player;
+    const cam = this.mirrorCam;
+    const fx = Math.sin(P.h);
+    const fz = Math.cos(P.h);
+    cam.position.set(P.x + fx * 0.2, 1.35, P.z + fz * 0.2);
+    cam.lookAt(P.x - fx * 30, 0.9, P.z - fz * 30);
+    cam.aspect = mw / mh;
+    cam.updateProjectionMatrix();
+    this.playerMesh.visible = false;
+    r.setScissorTest(true);
+    r.setScissor((W - mw) / 2, H - top - mh, mw, mh);
+    r.setViewport((W - mw) / 2, H - top - mh, mw, mh);
+    r.render(this.scene, cam);
+    r.setScissorTest(false);
+    r.setViewport(0, 0, W, H);
+    this.playerMesh.visible = true;
+  }
 
   step(dt) {
     const T = this.T;
@@ -296,13 +334,13 @@ export class Game {
       this.lapStart = this.raceTime;
       this.lapTimes.push(lt);
       if (this.bestLap === null || lt < this.bestLap) this.bestLap = lt;
-      if (pl >= LAPS) {
+      if (pl >= this.laps) {
         this.state = 'finished';
         this.finalPos = this._position();
         this.message = `FINISHED P${this.finalPos}`;
         this.msgTimer = 0;
       } else {
-        this.message = pl === LAPS - 1 ? 'FINAL LAP' : `LAP ${pl + 1}`;
+        this.message = pl === this.laps - 1 ? 'FINAL LAP' : `LAP ${pl + 1}`;
         this.msgTimer = 1.5;
       }
     }
@@ -317,6 +355,11 @@ export class Game {
     pm.rotation.y = this.player.h;
     pm.rotation.z = -this.player.steer * Math.min(1, Math.abs(this.player.speed) / 40) * 0.05;
     animateWheels(pm, this.player.speed, this.player.steer, dt);
+    if (this.opts.skids) {
+      const P = this.player;
+      const spinning = inp.throttle > 0.9 && Math.abs(P.speed) < 9 && racing; // launch wheelspin
+      this.skids.track('p', P.x, P.z, P.h, (P.slip > 3.2 && Math.abs(P.speed) > 6) || (inp.handbrake && Math.abs(P.speed) > 5) || spinning);
+    }
     this.ais.forEach((ai, k) => {
       const m = this.aiMeshes[k];
       m.position.set(ai.x, 0, ai.z);
@@ -326,7 +369,8 @@ export class Game {
 
     // crash damage
     const im = this.player.impact;
-    if (im) {
+    if (im && !this.opts.damage) this.player.impact = null;
+    else if (im) {
       const pt = new THREE.Vector3(this.player.x + im.nx * 0.95, 0.55, this.player.z + im.nz * 0.95);
       this.fx.hit(pm, pt, new THREE.Vector3(-im.nx, 0, -im.nz), im.speed);
       this.player.impact = null;
@@ -376,7 +420,8 @@ export class Game {
   _collisions(dt) {
     const P = this.player;
     const R = 2.1;
-    for (const ai of this.ais) {
+    // collisions off: the player drives through the field like a ghost
+    for (const ai of this.opts.collisions ? this.ais : []) {
       const dx = P.x - ai.x;
       const dz = P.z - ai.z;
       const d = Math.hypot(dx, dz);
@@ -395,8 +440,10 @@ export class Game {
           P.lastHit = Math.max(P.lastHit, Math.abs(rel));
           const k = this.ais.indexOf(ai);
           const mid = new THREE.Vector3((P.x + ai.x) / 2, 0.55, (P.z + ai.z) / 2);
-          this.fx.hit(this.playerMesh, mid, new THREE.Vector3(nx, 0, nz), Math.abs(rel));
-          this.fx.hit(this.aiMeshes[k], mid, new THREE.Vector3(-nx, 0, -nz), Math.abs(rel));
+          if (this.opts.damage) {
+            this.fx.hit(this.playerMesh, mid, new THREE.Vector3(nx, 0, nz), Math.abs(rel));
+            this.fx.hit(this.aiMeshes[k], mid, new THREE.Vector3(-nx, 0, -nz), Math.abs(rel));
+          }
           ai.v *= 0.97;
           const pOff = this.T.lateral(P.x, P.z, P.idx);
           ai.off += Math.sign(ai.off - pOff || 1) * push * 0.4;
@@ -553,8 +600,11 @@ export class Game {
       rpm: Math.round(this.audio?.rpm ?? 0),
       redline: this.audio?.redline ?? 8000,
       boost: MODELS[this.modelId].turbo ? P.boost : null,
-      lap: Math.min(LAPS, Math.max(1, this.lapsDone.player + 1)),
-      laps: LAPS,
+      lap: Math.min(this.laps, Math.max(1, this.lapsDone.player + 1)),
+      laps: this.laps,
+      raceTime: this.raceTime,
+      mirror: this.opts.mirror && !this.free.on && this.camMode !== 2,
+      layout: this.T.key,
       lapTime: this.state === 'countdown' ? 0 : this.raceTime - this.lapStart,
       lastLap: this.lapTimes.at(-1) ?? null,
       bestLap: this.bestLap,

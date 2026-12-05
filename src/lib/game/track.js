@@ -248,6 +248,7 @@ export class Track {
     const layout = LAYOUTS[layoutId];
     this.id = layoutId;
     this.name = layout.name;
+    this.key = layoutId;
     this.era = layout.era;
     const pts = [];
     const corners = [];
