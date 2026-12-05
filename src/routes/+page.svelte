@@ -105,6 +105,19 @@
       loadBoard();
     }
   });
+  // the Leaderboard opens on the circuit and race length you last raced (or have picked)
+  let lastRace = null;
+  function openPage(id) {
+    if (id === 'leaderboard' && page !== 'leaderboard') {
+      board.layout = lastRace?.layout ?? layoutKey;
+      board.laps = lastRace?.laps ?? settings.laps;
+    }
+    page = id;
+  }
+  function showBoard() {
+    backToMenu();
+    openPage('leaderboard');
+  }
   let initials = $state('');
   let submitted = $state(null); // { rank, shared }
   async function submitScore() {
@@ -112,6 +125,7 @@
     if (ini.length !== 3 || !hud || saving) return;
     saving = true;
     const entry = { initials: ini, time_ms: Math.round(hud.raceTime * 1000), layout: hud.layout, laps: hud.laps, car: model, year, created_at: new Date().toISOString() };
+    lastRace = { layout: entry.layout, laps: entry.laps };
     try {
       const all = localBoard();
       all.push(entry);
@@ -469,7 +483,7 @@
     </div>
     <div class="touch right">
       <button class="small hb" aria-label="Handbrake" onpointerdown={() => press(' ', true)} onpointerup={() => press(' ', false)} onpointerleave={() => press(' ', false)} onpointercancel={() => press(' ', false)}>HB</button>
-      <button class="brake" aria-label="Brake" onpointerdown={() => press('arrowdown', true)} onpointerup={() => press('arrowdown', false)} onpointerleave={() => press('arrowdown', false)} onpointercancel={() => press('arrowdown', false)}>BRAKE</button>
+      <button class="brake" aria-label="Brake, hold to reverse" onpointerdown={() => press('arrowdown', true)} onpointerup={() => press('arrowdown', false)} onpointerleave={() => press('arrowdown', false)} onpointercancel={() => press('arrowdown', false)}>BRAKE<small>REVERSE</small></button>
       <button class="gas" aria-label="Accelerate" onpointerdown={() => press('arrowup', true)} onpointerup={() => press('arrowup', false)} onpointerleave={() => press('arrowup', false)} onpointercancel={() => press('arrowup', false)}>GAS</button>
     </div>
     <div class="touch top">
@@ -505,6 +519,7 @@
       {/if}
       <p class="dim">
         <button class="link" onclick={() => tap('Enter')}>Race again</button> ·
+        <button class="link" onclick={showBoard}>Leaderboard</button> ·
         <button class="link" onclick={backToMenu}>Menu</button>
       </p>
     </div>
@@ -524,7 +539,7 @@
         </button>
         <div class="navlinks">
           {#each [['race', 'Race'], ['controls', 'Controls'], ['leaderboard', 'Leaderboard'], ['credits', 'Credits']] as [id, label]}
-            <button class:on={page === id} onclick={() => (page = id)}>{label}</button>
+            <button class:on={page === id} onclick={() => openPage(id)}>{label}</button>
           {/each}
         </div>
       </nav>
@@ -673,7 +688,7 @@
             <h3>PHONE &amp; TABLET</h3>
             <dl>
               <dt>◀ ▶</dt><dd>Steer (bottom left)</dd>
-              <dt>GAS · BRAKE · HB</dt><dd>Bottom right</dd>
+              <dt>GAS · BRAKE · HB</dt><dd>Bottom right (hold BRAKE when stopped to reverse)</dd>
               <dt>CAM · RESET</dt><dd>Left side</dd>
               <dt>Drag · pinch</dt><dd>Look around · zoom in and out</dd>
               <dt>❚❚</dt><dd>Pause</dd>
@@ -723,6 +738,7 @@
     {:else if page === 'leaderboard'}
       <section class="panel">
         <h2>All-time leaderboard</h2>
+        <p class="note" style="margin-top:-6px">{LAYOUTS[board.layout].name} · {board.laps} {board.laps === 1 ? 'lap' : 'laps'}. Each circuit and race length has its own board.</p>
         <div class="years">
           {#each Object.entries(LAYOUTS) as [key, L]}
             <button class:sel={board.layout === key} onclick={() => (board.layout = key)}>{L.name}</button>
@@ -1655,6 +1671,17 @@
     border-radius: 18px;
     font-size: 16px;
     background: rgba(160, 30, 30, 0.55);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    line-height: 1.1;
+  }
+  .touch.right .brake small {
+    font-size: 10px;
+    font-weight: 700;
+    opacity: 0.85;
+    letter-spacing: 0.08em;
   }
   .touch.right .small,
   .touch.top button {

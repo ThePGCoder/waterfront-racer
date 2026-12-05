@@ -278,7 +278,14 @@ export class AudioEngine {
   }
 
   setMuted(m) {
-    this.master.gain.setTargetAtTime(m ? 0 : 0.55, this.ac.currentTime, 0.05);
+    this.muted = m;
+    this.master.gain.setTargetAtTime(m ? 0 : 0.55 * (this.volume ?? 1), this.ac.currentTime, 0.05);
+  }
+
+  /** overall level 0..1 (e.g. fade right down after the flag), eased over `secs` */
+  setVolume(v, secs = 1) {
+    this.volume = v;
+    if (!this.muted) this.master.gain.setTargetAtTime(0.55 * v, this.ac.currentTime, secs / 3);
   }
 
   resume() {

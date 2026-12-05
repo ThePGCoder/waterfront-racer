@@ -156,6 +156,8 @@ export class Game {
     this.skids?.clear();
     this._dying = false;
     this.notice = null;
+    this._cool = null;
+    this.audio?.setVolume?.(1, 0.3);
     if (this.playerMesh) this.playerMesh.position.y = 0;
     // player in PLAYER_SLOT, AI fill the others in livery order
     const order = [0, 1, 2, 3, 4, 5];
@@ -440,7 +442,8 @@ export class Game {
     }
     if (this.msgTimer > 0 && (this.msgTimer -= dt) <= 0) this.message = '';
 
-    if (racing) {
+    if (this.state === 'finished' || this.state === 'retired') this._coolDown(dt, inp);
+    else if (racing) {
       this._pitPlayer(dt, inp);
       const w = Math.max(0, ((this.player.damage ?? 0) - 0.6) / 0.4);
       if (w > 0) {
@@ -587,6 +590,33 @@ export class Game {
     }
   }
 
+  /**
+   * After the flag the car drives itself: an easy cool-down roll along the circuit, pulling over
+   * to the side and stopping, while the sound fades right down. (Retired: just coast to a stop.)
+   */
+  _coolDown(dt, inp) {
+    const P = this.player;
+    const T = this.T;
+    const c = (this._cool ??= { t: 0 });
+    c.t += dt;
+    if (c.t < dt * 1.5) this.audio?.setVolume?.(0.18, 2.5);
+    const side = -1; // pull over to the pit side
+    const lane = c.t > 6 ? side * (TRACK_WIDTH / 2 - 2) : T.lateral(P.x, P.z, P.idx) * 0.97;
+    const ahead = T.pointAt(P.dist + 14, lane);
+    let want = Math.atan2(ahead.x - P.x, ahead.z - P.z) - P.h;
+    want = Math.atan2(Math.sin(want), Math.cos(want));
+    const cruise = this.state === 'retired' ? 0 : c.t < 6 ? 16 : Math.max(0, 16 - (c.t - 6) * 3);
+    const v = P.speed;
+    inp.steer = Math.max(-1, Math.min(1, -want * 2.2));
+    inp.throttle = v < cruise - 1 ? 0.45 : 0;
+    inp.brake = v > cruise + 1 ? Math.min(1, (v - cruise) / 10) : cruise === 0 && v > 0.3 ? 0.6 : 0;
+    inp.handbrake = false;
+    P.update(dt, inp);
+    if (cruise === 0 && Math.abs(v) < 0.3) {
+      P.vx = P.vz = 0;
+    }
+  }
+
   /** fuel burn and tyre wear for the player; grip follows the tyres and the weather */
   _wear(dt, inp) {
     const P = this.player;
@@ -611,7 +641,7 @@ export class Game {
     const lapsLeft = this.laps - this.lapsDone.player;
     if (!this._fuelWarned && !this.pitStop && P.fuel < perLap * Math.min(1.1, lapsLeft)) {
       this._fuelWarned = true;
-      this.notice = { text: 'LOW FUEL · BOX THIS LAP', id: (this.notice?.id ?? 0) + 1 };
+      this.notice = { text: 'LOW FUEL · PIT THIS LAP', id: (this.notice?.id ?? 0) + 1 };
     }
   }
 
