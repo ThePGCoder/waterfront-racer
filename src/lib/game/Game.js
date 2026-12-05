@@ -328,14 +328,46 @@ export class Game {
   // ---------------------------------------------------------------- loop ---
   _loop = () => {
     this._raf = requestAnimationFrame(this._loop);
-    const dt = Math.min(this.clock.getDelta(), 1 / 30);
-    if (this.free.on) this._freeStep(dt);
-    else if (this.paused) this._updateCamera(dt); // paused: still free to look and zoom around
-    else this.step(dt);
+    // Real time, not frame time: when the frame rate drops, the race used to run in slow motion
+    // (each frame was capped at 1/30 s). Now the physics catches up in steps of at most 1/30 s.
+    const real = Math.min(this.clock.getDelta(), 0.2);
+    this._perf(real);
+    if (this.free.on) this._freeStep(real);
+    else if (this.paused) this._updateCamera(real); // paused: still free to look and zoom around
+    else {
+      const n = Math.min(6, Math.ceil(real / (1 / 30)));
+      for (let k = 0; k < n; k++) this.step(real / n);
+    }
+    const dt = real;
     if (this.useAO) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
     if (this.opts.mirror && !this.free.on && this.camMode !== 2) this._renderMirror();
   };
+
+  /** frame-rate watch: shown on the HUD, and graphics stepped down if it stays low */
+  _perf(dt) {
+    const f = (this.fpsInfo ??= { t: 0, frames: 0, fps: 60, low: 0, stepped: 0 });
+    f.t += dt;
+    f.frames++;
+    if (f.t >= 0.5) {
+      f.fps = f.frames / f.t;
+      f.t = 0;
+      f.frames = 0;
+      f.low = f.fps < 28 ? f.low + 0.5 : 0;
+      if (f.low >= 3 && f.stepped < 3 && this.state !== 'countdown') {
+        f.low = 0;
+        f.stepped++;
+        const r = this.renderer;
+        if (f.stepped === 1 && this.useAO) this.useAO = false;
+        else if (r.getPixelRatio() > 1) {
+          r.setPixelRatio(1);
+          this.resize();
+        } else this.opts.mirror = false;
+        this.message = 'GRAPHICS LOWERED FOR SPEED';
+        this.msgTimer = 2;
+      }
+    }
+  }
 
   /** Rear-view mirror strip, top centre (the HUD draws its frame at the same place). */
   _renderMirror() {
@@ -788,7 +820,14 @@ export class Game {
       cam.position.y += Math.sin(t * 2.3) * this.shakeAmp * 0.6;
     }
     cam.lookAt(look);
-    const fov = this.camMode === 1 ? 72 : 62 + Math.min(10, Math.abs(P.speed) * 0.12);
+    const fov = this.camMode === 1 ? 72 + Math.min(8, Math.abs(P.speed) * 0.12) : 62 + Math.min(16, Math.abs(P.speed) * 0.22);
+    // a little buffeting at high speed
+    const buf = Math.max(0, Math.abs(P.speed) - 30) * 0.0012 * (this.camMode === 2 ? 0 : 1);
+    if (buf > 0) {
+      const t2 = performance.now() * 0.03;
+      cam.position.y += Math.sin(t2 * 3.1) * buf;
+      cam.position.x += Math.sin(t2 * 2.3) * buf * 0.6;
+    }
     if (Math.abs(cam.fov - fov) > 0.1) {
       cam.fov += (fov - cam.fov) * Math.min(1, dt * 3);
       cam.updateProjectionMatrix();
@@ -816,6 +855,7 @@ export class Game {
       pit: this.pitStop ? { left: Math.max(0, this.pitStop.total - this.pitStop.t), total: this.pitStop.total, tyres: this.pitStop.tyres, repair: this.pitStop.repair } : null,
       pitCount: this.pitCount,
       paused: !!this.paused,
+      fps: Math.round(this.fpsInfo?.fps ?? 0),
       layout: this.T.key,
       lapTime: this.state === 'countdown' ? 0 : this.raceTime - this.lapStart,
       lastLap: this.lapTimes.at(-1) ?? null,

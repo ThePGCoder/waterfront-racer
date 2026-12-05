@@ -22,7 +22,7 @@
 
   // ---------------- menu pages, race settings (kept on this device) ----------------
   let page = $state('race'); // race | controls | leaderboard | credits
-  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto', quality: 'auto', conditions: 'random' };
+  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto', quality: 'auto', conditions: 'random', fps: false };
   let settings = $state({ ...DEFAULTS });
   try {
     Object.assign(settings, JSON.parse(localStorage.getItem('w500-settings') ?? '{}'));
@@ -351,6 +351,7 @@
     {/if}
     <div class="speed">{hud.speed}<span>km/h</span></div>
     <div class="carname">{hud.car}</div>
+    {#if settings.fps}<div class="fps" class:slow={hud.fps < 30}>{hud.fps} fps</div>{/if}
   </div>
 
   <canvas class="map" bind:this={mapCanvas} width={MW} height={MH}></canvas>
@@ -623,7 +624,7 @@
           <div class="ctl">
             <h3>RACE SETTINGS</h3>
             <div class="toggles">
-              {#each [['damage', 'Damage', 'Panels crumple, smoke and fire; a damaged car loses power'], ['collisions', 'Collisions', 'Off: you pass through the other cars'], ['mirror', 'Rear-view mirror', 'Strip at the top of the screen'], ['skids', 'Tyre marks', 'Rubber left on the road when you slide'], ['shading', 'Shading', 'Soft contact shadows (turn off on slow devices)']] as [k, label, note]}
+              {#each [['damage', 'Damage', 'Panels crumple, smoke and fire; a damaged car loses power'], ['collisions', 'Collisions', 'Off: you pass through the other cars'], ['mirror', 'Rear-view mirror', 'Strip at the top of the screen'], ['skids', 'Tyre marks', 'Rubber left on the road when you slide'], ['shading', 'Shading', 'Soft contact shadows (turn off on slow devices)'], ['fps', 'Show frame rate', 'Frames per second, under the speedo']] as [k, label, note]}
                 <label class="tog">
                   <input type="checkbox" bind:checked={settings[k]} />
                   <span class="sw" aria-hidden="true"></span>
@@ -1839,5 +1840,12 @@
     padding: 10px 16px;
     font: inherit;
     cursor: pointer;
+  }
+  .fps {
+    font-size: 12px;
+    opacity: 0.8;
+  }
+  .fps.slow {
+    color: #ff8a80;
   }
 </style>
