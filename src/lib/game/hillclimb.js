@@ -70,7 +70,7 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   geom.computeVertexNormals();
   const terrainMesh=new THREE.Mesh(geom,new THREE.MeshStandardMaterial({color:'#607d45',roughness:1,wireframe:!!opts.wireframe,side:THREE.DoubleSide}));
   scene.add(terrainMesh);
-  const verts=[],uvs=[],ind=[],halfWidth=3.7;
+  const verts=[],uvs=[],ind=[],halfWidth=4.5;
   for(let i=0;i<path.length;i++){
     const p=path[i],a=path[Math.max(i-1,0)],b=path[Math.min(i+1,path.length-1)];
     const tx=b.x-a.x,tz=b.z-a.z,d=Math.hypot(tx,tz)||1,nx=-tz/d,nz=tx/d;
@@ -86,6 +86,34 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   roadGeo.setIndex(ind);roadGeo.computeVertexNormals();
   const road=new THREE.Mesh(roadGeo,new THREE.MeshStandardMaterial({color:'#43474a',roughness:0.96,side:THREE.DoubleSide}));
   scene.add(road);
+  // Markings follow the same interpolated crossfall as the asphalt ribbon.
+  const lineVerts=[], lineIndices=[];
+  const roadLengthForMarks=curve.getLength();
+  function surfaceAt(distance, offset=0) {
+    const t=clamp(distance/roadLengthForMarks,0,1);
+    const p=curve.getPointAt(t), f=curve.getTangentAt(t).normalize();
+    const nx=-f.z,nz=f.x;
+    const left=elev(p.x-nx*halfWidth,p.z-nz*halfWidth);
+    const right=elev(p.x+nx*halfWidth,p.z+nz*halfWidth);
+    return new THREE.Vector3(p.x+nx*offset,left+(right-left)*(offset+halfWidth)/(2*halfWidth)+0.28,p.z+nz*offset);
+  }
+  for(let start=0;start<roadLengthForMarks;start+=9){
+    const end=Math.min(start+3,roadLengthForMarks);
+    let previous=-1;
+    for(let i=0;i<=4;i++){
+      const d=start+(end-start)*i/4;
+      const a=surfaceAt(d,-0.075),b=surfaceAt(d,0.075);
+      a.y+=0.035;b.y+=0.035;
+      const j=lineVerts.length/3;
+      lineVerts.push(...a.toArray(),...b.toArray());
+      if(previous>=0)lineIndices.push(previous,j,previous+1,previous+1,j,j+1);
+      previous=j;
+    }
+  }
+  const markingGeo=new THREE.BufferGeometry();
+  markingGeo.setAttribute('position',new THREE.Float32BufferAttribute(lineVerts,3));
+  markingGeo.setIndex(lineIndices);markingGeo.computeVertexNormals();
+  scene.add(new THREE.Mesh(markingGeo,new THREE.MeshStandardMaterial({color:'#eeeeea',roughness:0.9,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1})));
   // Preview vegetation only. Retrolens-derived planting comes after image calibration.
   const treeGeo=new THREE.ConeGeometry(2.7,12,7);
   treeGeo.translate(0,6,0);
@@ -141,9 +169,19 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
     }
     const t=clamp(distance/roadLength,0,0.999999);
     const p=curve.getPointAt(t), tangent=curve.getTangentAt(t).normalize();
-    const ground=elev(p.x,p.z);
-    car.position.set(p.x,ground+0.45,p.z);
-    car.rotation.set(0,Math.atan2(tangent.x,tangent.z),0);
+    const lane=2.15;
+    const centre=surfaceAt(distance,lane);
+    const ahead=surfaceAt(Math.min(roadLength,distance+1.3),lane);
+    const behind=surfaceAt(Math.max(0,distance-1.3),lane);
+    const forward=ahead.sub(behind).normalize();
+    const across=surfaceAt(distance,lane-0.8).sub(surfaceAt(distance,lane+0.8)).normalize();
+    const normal=new THREE.Vector3().crossVectors(forward,across).normalize();
+    const right=new THREE.Vector3().crossVectors(normal,forward).normalize();
+    const basis=new THREE.Matrix4().makeBasis(right,normal,forward);
+    const desired=new THREE.Quaternion().setFromRotationMatrix(basis);
+    car.position.copy(centre).addScaledVector(normal,0.025);
+    if(frame===0)car.quaternion.copy(desired);
+    else car.quaternion.slerp(desired,1-Math.exp(-dt*12));
     // guide-line prototype: car stays on course; this is NOT the final tyre-physics integration.
     const back=new THREE.Vector3(-tangent.x*16,8,-tangent.z*16);
     const target=car.position.clone().add(free?new THREE.Vector3(0,48,46):back);
@@ -161,6 +199,6 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
     setTrees(v){trees.visible=v;stems.visible=v;},
     setWireframe(v){terrainMesh.material.wireframe=v;terrainMesh.material.needsUpdate=true;},
     setMarkers(v){marker1.visible=v;marker2.visible=v;},
-    dispose(){disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();for(const obj of [geom,roadGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
+    dispose(){disposed=true;cancelAnimationFrame(raf);observer.disconnect();window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',blur);renderer.dispose();for(const obj of [geom,roadGeo,markingGeo,treeGeo,trunks])obj.dispose();scene.traverse(o=>{if(o.isMesh){if(Array.isArray(o.material))o.material.forEach(m=>m.dispose());else o.material?.dispose?.();}});}
   };
 }
