@@ -16,7 +16,7 @@
         await mapScript;
       }
       if(cancelled)return;
-      map=new window.mapboxgl.Map({container:mapHost,accessToken:activeMapToken,style:'mapbox://styles/mapbox/standard',center:[174.792,-41.301],zoom:15.7,pitch:58,bearing:0,config:{basemap:{theme:'monochrome',lightPreset:'day',show3dObjects:true}}});
+      map=new window.mapboxgl.Map({container:mapHost,accessToken:activeMapToken,style:'mapbox://styles/mapbox/standard',center:[174.792,-41.301],zoom:15.7,pitch:58,bearing:0,config:{basemap:{theme:'default',lightPreset:'day',show3dObjects:true}}});
       map.addControl(new window.mapboxgl.NavigationControl());
       map.on('style.load',()=>{if(!map.getSource('hill-dem'))map.addSource('hill-dem',{type:'raster-dem',url:'mapbox://mapbox.mapbox-terrain-dem-v1',tileSize:512,maxzoom:14});map.setTerrain({source:'hill-dem',exaggeration:1});});
       map.on('error',e=>{mapError=e.error?.message||'Mapbox map error';});
