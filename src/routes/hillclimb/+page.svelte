@@ -9,7 +9,8 @@
   let vectorMode=$state(false),mapError=$state('');
   let activeMapToken='';
   let driving=$state(false), modernSpeed=$state(0), driveFrame=0;
-  let position=[174.792,-41.301], heading=0, velocity=0, lastFrame=0;
+  const spawn=[174.79015,-41.30540];
+  let position=[...spawn], heading=0, velocity=0, lastFrame=0;
   const keys=new Set();
   const driveKeys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'];
   function keyDown(e){if(vectorMode&&driveKeys.includes(e.code)&&!['INPUT','TEXTAREA'].includes(e.target?.tagName)){e.preventDefault();e.stopImmediatePropagation();if(driving)keys.add(e.code);}}
@@ -28,16 +29,19 @@
     const a=heading*Math.PI/180;
     position=[position[0]+Math.sin(a)*velocity*dt/(111320*Math.cos(position[1]*Math.PI/180)),position[1]+Math.cos(a)*velocity*dt/111320];
     modernSpeed=Math.round(Math.abs(velocity)*3.6);
-    map.jumpTo({center:position,bearing:heading,pitch:72,zoom:19,offset:[0,100]});
+    map.jumpTo({center:position,bearing:heading,pitch:65,zoom:20,padding:{top:0,bottom:Math.round(map.getCanvas().clientHeight*.32),left:0,right:0}});
     map.triggerRepaint();driveFrame=requestAnimationFrame(tickDrive);
   }
-  function startDrive(){if(!map?.getLayer('drive-car'))return;position=map.getCenter().toArray();heading=map.getBearing();velocity=0;driving=true;map.dragPan.disable();map.dragRotate.disable();lastFrame=performance.now();driveFrame=requestAnimationFrame(tickDrive);}
+  function startDrive(){if(!map?.getLayer('drive-car'))return;position=[...spawn];heading=18;velocity=0;driving=true;map.dragPan.disable();map.dragRotate.disable();lastFrame=performance.now();driveFrame=requestAnimationFrame(tickDrive);}
   async function addDriveCar(){
     if(map.getLayer('drive-car'))return;
     const target=map;
     await loadCarModels();
     if(cancelled||target!==map||map.getLayer('drive-car'))return;
     const car=makeCar(LIVERIES[0]);
+    car.updateMatrixWorld(true);
+    const bounds=new THREE.Box3().setFromObject(car), size=bounds.getSize(new THREE.Vector3());
+    if(size.z>0)car.scale.multiplyScalar(4.345/size.z);
     const world=new THREE.Scene(), camera=new THREE.Camera();
     world.add(car,new THREE.HemisphereLight(0xffffff,0x777777,2));
     const sun=new THREE.DirectionalLight(0xffffff,2);sun.position.set(5,10,5);world.add(sun);
@@ -49,7 +53,7 @@
         const altitude=map.queryTerrainElevation(position)||0;
         const coord=window.mapboxgl.MercatorCoordinate.fromLngLat(position,altitude+.15);
         const s=coord.meterInMercatorCoordinateUnits();
-        const transform=new THREE.Matrix4().makeTranslation(coord.x,coord.y,coord.z).multiply(new THREE.Matrix4().makeScale(s,-s,s)).multiply(new THREE.Matrix4().makeRotationZ(-heading*Math.PI/180)).multiply(new THREE.Matrix4().makeRotationX(Math.PI/2));
+        const transform=new THREE.Matrix4().makeTranslation(coord.x,coord.y,coord.z).multiply(new THREE.Matrix4().makeScale(s,-s,s)).multiply(new THREE.Matrix4().makeRotationZ(heading*Math.PI/180)).multiply(new THREE.Matrix4().makeRotationX(Math.PI/2));
         camera.projectionMatrix.fromArray(matrix).multiply(transform);
         renderer.resetState();renderer.render(world,camera);
       },onRemove(){renderer?.dispose();}
@@ -66,7 +70,7 @@
         await mapScript;
       }
       if(cancelled)return;
-      map=new window.mapboxgl.Map({container:mapHost,accessToken:activeMapToken,style:'mapbox://styles/mapbox/standard',center:[174.792,-41.301],zoom:15.7,pitch:58,bearing:0,config:{basemap:{theme:'default',lightPreset:'day',show3dObjects:true}}});
+      map=new window.mapboxgl.Map({container:mapHost,accessToken:activeMapToken,style:'mapbox://styles/mapbox/standard',center:spawn,zoom:17,pitch:58,bearing:0,config:{basemap:{theme:'default',lightPreset:'day',show3dObjects:true}}});
       map.addControl(new window.mapboxgl.NavigationControl());
       map.on('style.load',()=>{if(!map.getSource('hill-dem'))map.addSource('hill-dem',{type:'raster-dem',url:'mapbox://mapbox.mapbox-terrain-dem-v1',tileSize:512,maxzoom:14});map.setTerrain({source:'hill-dem',exaggeration:1});addDriveCar().catch(e=>mapError=e.message);});
       map.on('error',e=>{mapError=e.error?.message||'Mapbox map error';});
@@ -116,7 +120,7 @@
   <section class="panel">
     <strong>Hillclimb development tools</strong>
     <button onclick={toggleVector}>{vectorMode?'Return to driving view':'Mapbox 3D streets'}</button>
-    {#if vectorMode}<button onclick={()=>driving?stopDrive():startDrive()}>{driving?'Stop driving':'Drive here'}</button><p>{driving?'WASD / arrows to drive · Space brake':'Pan to a street, then select Drive here.'}</p>{#if mapError}<p class="error">{mapError}</p>{/if}{/if}
+    {#if vectorMode}<button onclick={()=>driving?stopDrive():startDrive()}>{driving?'Stop driving':'Drive Alexandra Road'}</button><p>{driving?'WASD / arrows to drive · Space brake':'Select Drive here to spawn at the provisional Alexandra Road start.'}</p>{#if mapError}<p class="error">{mapError}</p>{/if}{/if}
     <p class="status">{status}</p>
     {#if error}<p class="error">{error}</p>{/if}
     <label><input type="checkbox" bind:checked={landscape} onchange={()=>scene?.setLandscape(landscape)}/> Surrounding city landscape</label>
