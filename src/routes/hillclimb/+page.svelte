@@ -105,7 +105,7 @@
   let landscape=$state(true),satellite=$state(true),historical=$state(true),road=$state(true), trees=$state(true),wire=$state(false),markers=$state(true);
   let error=$state('');
   let token=$state(''), remember=$state(true), started=$state(false), cancelled=false;
-  onMount(()=>{window.addEventListener('keydown',keyDown,true);window.addEventListener('keyup',keyUp,true);const blur=()=>keys.clear();window.addEventListener('blur',blur);try{token=import.meta.env.VITE_MAPBOX_TOKEN||localStorage.getItem('hillclimb-mapbox-token')||'';}catch{}if(import.meta.env.VITE_MAPBOX_TOKEN)launch(true);return ()=>{cancelled=true;if(driving)stopDrive();window.removeEventListener('keydown',keyDown,true);window.removeEventListener('keyup',keyUp,true);window.removeEventListener('blur',blur);map?.remove();scene?.dispose();};});
+  onMount(()=>{window.addEventListener('keydown',keyDown,true);window.addEventListener('keyup',keyUp,true);const blur=()=>keys.clear();window.addEventListener('blur',blur);const envToken=(import.meta.env.VITE_MAPBOX_TOKEN||import.meta.env.VITE_MAPBOX_ACCESS_TOKEN||'').trim();token=envToken; if(!token){try{token=(localStorage.getItem('hillclimb-mapbox-token')||'').trim();}catch{}}if(token.startsWith('pk.'))launch(true);return ()=>{cancelled=true;if(driving)stopDrive();window.removeEventListener('keydown',keyDown,true);window.removeEventListener('keyup',keyUp,true);window.removeEventListener('blur',blur);map?.remove();scene?.dispose();};});
   function launch(useToken=true){
     if(started)return;
     const key=useToken?token.trim():'';
