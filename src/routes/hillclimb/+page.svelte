@@ -1,13 +1,63 @@
 <script>
+  import * as THREE from 'three';
+  import { loadCarModels, makeCar } from '$lib/game/carmodels.js';
+  import { LIVERIES } from '$lib/game/car.js';
   import { onMount } from 'svelte';
   import { createHillclimb } from '$lib/game/hillclimb.js';
   let canvas;
   let mapHost, map, mapScript;
   let vectorMode=$state(false),mapError=$state('');
   let activeMapToken='';
+  let driving=$state(false), modernSpeed=$state(0), driveFrame=0;
+  let position=[174.792,-41.301], heading=0, velocity=0, lastFrame=0;
+  const keys=new Set();
+  const driveKeys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'];
+  function keyDown(e){if(vectorMode&&driveKeys.includes(e.code)&&!['INPUT','TEXTAREA'].includes(e.target?.tagName)){e.preventDefault();e.stopImmediatePropagation();if(driving)keys.add(e.code);}}
+  function keyUp(e){keys.delete(e.code);}
+  function stopDrive(){driving=false;keys.clear();velocity=0;modernSpeed=0;cancelAnimationFrame(driveFrame);map?.dragPan.enable();map?.dragRotate.enable();}
+  function tickDrive(t){
+    if(!driving||!vectorMode)return;
+    const dt=Math.min(.05,(t-lastFrame)/1000||0);lastFrame=t;
+    const up=keys.has('KeyW')||keys.has('ArrowUp'),down=keys.has('KeyS')||keys.has('ArrowDown');
+    velocity+=((up?7:0)-(down?12:0))*dt;
+    if(!up&&!down)velocity*=Math.exp(-1.1*dt);
+    if(keys.has('Space'))velocity*=Math.exp(-8*dt);
+    velocity=Math.max(-5,Math.min(35,velocity));
+    const steer=Number(keys.has('KeyD')||keys.has('ArrowRight'))-Number(keys.has('KeyA')||keys.has('ArrowLeft'));
+    heading+=steer*Math.min(1,Math.abs(velocity)/4)*Math.sign(velocity)*65*dt;
+    const a=heading*Math.PI/180;
+    position=[position[0]+Math.sin(a)*velocity*dt/(111320*Math.cos(position[1]*Math.PI/180)),position[1]+Math.cos(a)*velocity*dt/111320];
+    modernSpeed=Math.round(Math.abs(velocity)*3.6);
+    map.jumpTo({center:position,bearing:heading,pitch:72,zoom:19,offset:[0,100]});
+    map.triggerRepaint();driveFrame=requestAnimationFrame(tickDrive);
+  }
+  function startDrive(){if(!map?.getLayer('drive-car'))return;position=map.getCenter().toArray();heading=map.getBearing();velocity=0;driving=true;map.dragPan.disable();map.dragRotate.disable();lastFrame=performance.now();driveFrame=requestAnimationFrame(tickDrive);}
+  async function addDriveCar(){
+    if(map.getLayer('drive-car'))return;
+    const target=map;
+    await loadCarModels();
+    if(cancelled||target!==map||map.getLayer('drive-car'))return;
+    const car=makeCar(LIVERIES[0]);
+    const world=new THREE.Scene(), camera=new THREE.Camera();
+    world.add(car,new THREE.HemisphereLight(0xffffff,0x777777,2));
+    const sun=new THREE.DirectionalLight(0xffffff,2);sun.position.set(5,10,5);world.add(sun);
+    let renderer;
+    map.addLayer({id:'drive-car',type:'custom',renderingMode:'3d',
+      onAdd(m,gl){renderer=new THREE.WebGLRenderer({canvas:m.getCanvas(),context:gl,antialias:true});renderer.autoClear=false;},
+      render(gl,matrix){
+        if(!driving)return;
+        const altitude=map.queryTerrainElevation(position)||0;
+        const coord=window.mapboxgl.MercatorCoordinate.fromLngLat(position,altitude+.15);
+        const s=coord.meterInMercatorCoordinateUnits();
+        const transform=new THREE.Matrix4().makeTranslation(coord.x,coord.y,coord.z).multiply(new THREE.Matrix4().makeScale(s,-s,s)).multiply(new THREE.Matrix4().makeRotationZ(-heading*Math.PI/180)).multiply(new THREE.Matrix4().makeRotationX(Math.PI/2));
+        camera.projectionMatrix.fromArray(matrix).multiply(transform);
+        renderer.resetState();renderer.render(world,camera);
+      },onRemove(){renderer?.dispose();}
+    });
+  }
   async function toggleVector(){
     vectorMode=!vectorMode;
-    if(!vectorMode){map?.stop();return;}
+    if(!vectorMode){if(driving)stopDrive();map?.stop();return;}
     if(map){requestAnimationFrame(()=>map.resize());return;}
     if(!activeMapToken){mapError='Restart with a public Mapbox token to use 3D streets.';return;}
     try{
@@ -18,7 +68,7 @@
       if(cancelled)return;
       map=new window.mapboxgl.Map({container:mapHost,accessToken:activeMapToken,style:'mapbox://styles/mapbox/standard',center:[174.792,-41.301],zoom:15.7,pitch:58,bearing:0,config:{basemap:{theme:'default',lightPreset:'day',show3dObjects:true}}});
       map.addControl(new window.mapboxgl.NavigationControl());
-      map.on('style.load',()=>{if(!map.getSource('hill-dem'))map.addSource('hill-dem',{type:'raster-dem',url:'mapbox://mapbox.mapbox-terrain-dem-v1',tileSize:512,maxzoom:14});map.setTerrain({source:'hill-dem',exaggeration:1});});
+      map.on('style.load',()=>{if(!map.getSource('hill-dem'))map.addSource('hill-dem',{type:'raster-dem',url:'mapbox://mapbox.mapbox-terrain-dem-v1',tileSize:512,maxzoom:14});map.setTerrain({source:'hill-dem',exaggeration:1});addDriveCar().catch(e=>mapError=e.message);});
       map.on('error',e=>{mapError=e.error?.message||'Mapbox map error';});
       requestAnimationFrame(()=>map.resize());
     }catch(e){mapError=e?.message||'Unable to load Mapbox GL';mapScript=null;}
@@ -29,7 +79,7 @@
   let landscape=$state(true),satellite=$state(true),historical=$state(true),road=$state(true), trees=$state(true),wire=$state(false),markers=$state(true);
   let error=$state('');
   let token=$state(''), remember=$state(true), started=$state(false), cancelled=false;
-  onMount(()=>{try{token=import.meta.env.VITE_MAPBOX_TOKEN||localStorage.getItem('hillclimb-mapbox-token')||'';}catch{}if(import.meta.env.VITE_MAPBOX_TOKEN)launch(true);return ()=>{cancelled=true;map?.remove();scene?.dispose();};});
+  onMount(()=>{window.addEventListener('keydown',keyDown,true);window.addEventListener('keyup',keyUp,true);const blur=()=>keys.clear();window.addEventListener('blur',blur);try{token=import.meta.env.VITE_MAPBOX_TOKEN||localStorage.getItem('hillclimb-mapbox-token')||'';}catch{}if(import.meta.env.VITE_MAPBOX_TOKEN)launch(true);return ()=>{cancelled=true;if(driving)stopDrive();window.removeEventListener('keydown',keyDown,true);window.removeEventListener('keyup',keyUp,true);window.removeEventListener('blur',blur);map?.remove();scene?.dispose();};});
   function launch(useToken=true){
     if(started)return;
     const key=useToken?token.trim():'';
@@ -58,7 +108,7 @@
     <button onclick={()=>scene?.reset()}>Restart</button>
   </header>
   <aside class="hud">
-    <div class="speed">{hud.speed}<small>km/h</small></div>
+    <div class="speed">{vectorMode?modernSpeed:hud.speed}<small>km/h</small></div>
     <p>Time <b>{clock(hud.elapsed)}</b></p>
     <p>Course <b>{hud.progress.toFixed(0)}%</b></p>
     {#if hud.finished}<h3>FINISH · {clock(hud.elapsed)}</h3>{/if}
@@ -66,7 +116,7 @@
   <section class="panel">
     <strong>Hillclimb development tools</strong>
     <button onclick={toggleVector}>{vectorMode?'Return to driving view':'Mapbox 3D streets'}</button>
-    {#if vectorMode}<p>Independent modern map reference · drag to pan, right-drag to orbit, scroll to zoom.</p>{#if mapError}<p class="error">{mapError}</p>{/if}{/if}
+    {#if vectorMode}<button onclick={()=>driving?stopDrive():startDrive()}>{driving?'Stop driving':'Drive here'}</button><p>{driving?'WASD / arrows to drive · Space brake':'Pan to a street, then select Drive here.'}</p>{#if mapError}<p class="error">{mapError}</p>{/if}{/if}
     <p class="status">{status}</p>
     {#if error}<p class="error">{error}</p>{/if}
     <label><input type="checkbox" bind:checked={landscape} onchange={()=>scene?.setLandscape(landscape)}/> Surrounding city landscape</label>
