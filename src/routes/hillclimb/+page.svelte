@@ -12,6 +12,21 @@
   let spawn=[174.79015,-41.30540];
   let picking=$state(false), spawnMarker;
   let driveZoom=20;
+  let debugMarker, roadReference;
+  let showReference=$state(true);
+  async function loadRoadReference(){
+    const query='[out:json][timeout:25];way["highway"]["name"~"^(Alexandra Road|Lookout Road|Crawford Road)$"](-41.32,174.77,-41.28,174.82);out geom;';
+    const response=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(query));
+    if(!response.ok)throw Error('Road reference HTTP '+response.status);
+    const data=await response.json();
+    roadReference={type:'FeatureCollection',features:data.elements.filter(w=>w.geometry?.length>1).map(w=>({type:'Feature',properties:{name:w.tags.name},geometry:{type:'LineString',coordinates:w.geometry.map(p=>[p.lon,p.lat])}}))};
+    if(!roadReference.features.length)throw Error('No matching road geometry returned');
+    if(cancelled||!map)return;
+    if(!map.getSource('road-reference')){map.addSource('road-reference',{type:'geojson',data:roadReference});map.addLayer({id:'road-reference',type:'line',source:'road-reference',slot:'top',paint:{'line-color':'#00e5ff','line-width':3},layout:{visibility:showReference?'visible':'none'}});}
+  }
+  function toggleReference(){showReference=!showReference;if(map?.getLayer('road-reference'))map.setLayoutProperty('road-reference','visibility',showReference?'visible':'none');}
+  function snapRoad(p){let best=null,dist=Infinity;for(const f of roadReference?.features||[]){if(f.properties.name!=='Alexandra Road')continue;const cs=f.geometry.coordinates;for(let i=1;i<cs.length;i++){const a=cs[i-1],b=cs[i],k=Math.cos(p[1]*Math.PI/180),dx=(b[0]-a[0])*k,dy=b[1]-a[1];const t=Math.max(0,Math.min(1,((p[0]-a[0])*k*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));const q=[a[0]+(b[0]-a[0])*t,a[1]+dy*t];const d=Math.hypot((q[0]-p[0])*k,q[1]-p[1]);if(d<dist){dist=d;best=q;}}}return best;}
+  function snapSpawn(){const p=snapRoad(spawn);if(!p){mapError='Alexandra Road reference not loaded yet';return;}spawn=p;map.jumpTo({center:p});if(!spawnMarker)spawnMarker=new window.mapboxgl.Marker({color:'#eac366'}).setLngLat(p).addTo(map);else spawnMarker.setLngLat(p);mapError='';}
   function wheelDrive(e){if(!driving||!vectorMode)return;e.preventDefault();e.stopImmediatePropagation();const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?400:1);driveZoom=Math.max(12,Math.min(22,driveZoom-Math.sign(delta)*Math.min(1.2,Math.abs(delta)*.008)));}
   function chooseSpawn(){if(!map)return;if(driving)stopDrive();picking=true;map.getCanvas().style.cursor='crosshair';}
   function pickSpawn(e){if(!picking)return;spawn=e.lngLat.toArray();picking=false;map.getCanvas().style.cursor='';if(!spawnMarker)spawnMarker=new window.mapboxgl.Marker({color:'#eac366'}).setLngLat(spawn).addTo(map);else spawnMarker.setLngLat(spawn);mapError='';}
@@ -20,7 +35,7 @@
   const driveKeys=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'];
   function keyDown(e){if(vectorMode&&driveKeys.includes(e.code)&&!['INPUT','TEXTAREA'].includes(e.target?.tagName)){e.preventDefault();e.stopImmediatePropagation();if(driving)keys.add(e.code);}}
   function keyUp(e){keys.delete(e.code);}
-  function stopDrive(){driving=false;keys.clear();velocity=0;modernSpeed=0;cancelAnimationFrame(driveFrame);map?.dragPan.enable();map?.dragRotate.enable();map?.scrollZoom.enable();}
+  function stopDrive(){driving=false;debugMarker?.remove();debugMarker=null;keys.clear();velocity=0;modernSpeed=0;cancelAnimationFrame(driveFrame);map?.dragPan.enable();map?.dragRotate.enable();map?.scrollZoom.enable();}
   function tickDrive(t){
     if(!driving||!vectorMode)return;
     const dt=Math.min(.05,(t-lastFrame)/1000||0);lastFrame=t;
@@ -33,12 +48,12 @@
     heading+=steer*Math.min(1,Math.abs(velocity)/4)*Math.sign(velocity)*65*dt;
     const a=heading*Math.PI/180;
     position=[position[0]+Math.sin(a)*velocity*dt/(111320*Math.cos(position[1]*Math.PI/180)),position[1]+Math.cos(a)*velocity*dt/111320];
-    modernSpeed=Math.round(Math.abs(velocity)*3.6);
+    modernSpeed=Math.round(Math.abs(velocity)*3.6);debugMarker?.setLngLat(position);
     map.jumpTo({center:position,bearing:heading,pitch:map.getPitch(),zoom:driveZoom,padding:{top:0,bottom:Math.round(map.getCanvas().clientHeight*.32),left:0,right:0}});
     map.triggerRepaint();driveFrame=requestAnimationFrame(tickDrive);
   }
   function turnAround(){heading=(heading+180)%360;velocity=0;keys.clear();}
-  function startDrive(){if(!map?.getLayer('drive-car'))return;position=[...spawn];heading=map.getBearing();driveZoom=Math.max(18,map.getZoom());spawnMarker?.remove();spawnMarker=null;map.jumpTo({center:position,zoom:driveZoom,pitch:65,bearing:heading});velocity=0;driving=true;map.dragPan.disable();map.dragRotate.disable();map.scrollZoom.disable();lastFrame=performance.now();driveFrame=requestAnimationFrame(tickDrive);}
+  function startDrive(){if(!map?.getLayer('drive-car'))return;position=[...spawn];heading=map.getBearing();driveZoom=Math.max(18,map.getZoom());spawnMarker?.remove();spawnMarker=null;map.jumpTo({center:position,zoom:driveZoom,pitch:65,bearing:heading});velocity=0;driving=true;debugMarker=new window.mapboxgl.Marker({color:'#ff3355',scale:.55}).setLngLat(position).addTo(map);map.dragPan.disable();map.dragRotate.disable();map.scrollZoom.disable();lastFrame=performance.now();driveFrame=requestAnimationFrame(tickDrive);}
   async function addDriveCar(){
     if(map.getLayer('drive-car'))return;
     const target=map;
@@ -79,7 +94,7 @@
       if(cancelled)return;
       map=new window.mapboxgl.Map({container:mapHost,accessToken:activeMapToken,style:'mapbox://styles/mapbox/standard',projection:'mercator',center:spawn,zoom:17,pitch:58,bearing:0,config:{basemap:{theme:'default',lightPreset:'day',show3dObjects:true}}});
       map.addControl(new window.mapboxgl.NavigationControl());map.on('click',pickSpawn);map.getCanvas().addEventListener('wheel',wheelDrive,{passive:false,capture:true});
-      map.on('style.load',()=>{if(!map.getSource('hill-dem'))map.addSource('hill-dem',{type:'raster-dem',url:'mapbox://mapbox.mapbox-terrain-dem-v1',tileSize:512,maxzoom:14});map.setProjection('mercator');map.setTerrain({source:'hill-dem',exaggeration:1});addDriveCar().catch(e=>mapError=e.message);});
+      map.on('style.load',()=>{if(!map.getSource('hill-dem'))map.addSource('hill-dem',{type:'raster-dem',url:'mapbox://mapbox.mapbox-terrain-dem-v1',tileSize:512,maxzoom:14});map.setProjection('mercator');map.setTerrain({source:'hill-dem',exaggeration:1});addDriveCar().catch(e=>mapError=e.message);loadRoadReference().catch(e=>mapError=e.message);});
       map.on('error',e=>{mapError=e.error?.message||'Mapbox map error';});
       requestAnimationFrame(()=>map.resize());
     }catch(e){mapError=e?.message||'Unable to load Mapbox GL';mapScript=null;}
@@ -127,7 +142,7 @@
   <section class="panel">
     <strong>Hillclimb development tools</strong>
     <button onclick={toggleVector}>{vectorMode?'Return to driving view':'Mapbox 3D streets'}</button>
-    {#if vectorMode}<button onclick={chooseSpawn} disabled={!activeMapToken}>{picking?'Click a road on the map':'Set spawn on map'}</button><button onclick={()=>driving?stopDrive():startDrive()}>{driving?'Stop driving':'Drive Alexandra Road'}</button>{#if driving}<button onclick={turnAround}>Turn around 180°</button>{/if}<p>{driving?'WASD / arrows to drive · Space brake · Mouse wheel zoom':'Set spawn on map, click the road, rotate map to face uphill, then drive.'}</p>{#if mapError}<p class="error">{mapError}</p>{/if}{/if}
+    {#if vectorMode}<button onclick={toggleReference}>{showReference?'Hide':'Show'} OSM roads</button><button onclick={snapSpawn}>Snap spawn to Alexandra Road</button><p>Cyan: OpenStreetMap road reference. Red pin: actual car GPS position.</p><button onclick={chooseSpawn} disabled={!activeMapToken}>{picking?'Click a road on the map':'Set spawn on map'}</button><button onclick={()=>driving?stopDrive():startDrive()}>{driving?'Stop driving':'Drive Alexandra Road'}</button>{#if driving}<button onclick={turnAround}>Turn around 180°</button>{/if}<p>{driving?'WASD / arrows to drive · Space brake · Mouse wheel zoom':'Set spawn on map, click the road, rotate map to face uphill, then drive.'}</p>{#if mapError}<p class="error">{mapError}</p>{/if}{/if}
     <p class="status">{status}</p>
     {#if error}<p class="error">{error}</p>{/if}
     <label><input type="checkbox" bind:checked={landscape} onchange={()=>scene?.setLandscape(landscape)}/> Surrounding city landscape</label>
