@@ -2,19 +2,40 @@
   import { onMount } from 'svelte';
   import { createHillclimb } from '$lib/game/hillclimb.js';
   let canvas;
+  let mapHost, map, mapScript;
+  let vectorMode=$state(false),mapError=$state('');
+  let activeMapToken='';
+  async function toggleVector(){
+    vectorMode=!vectorMode;
+    if(!vectorMode){map?.stop();return;}
+    if(map){requestAnimationFrame(()=>map.resize());return;}
+    if(!activeMapToken){mapError='Restart with a public Mapbox token to use 3D streets.';return;}
+    try{
+      if(!window.mapboxgl){
+        if(!mapScript){mapScript=new Promise((resolve,reject)=>{const css=document.createElement('link');css.rel='stylesheet';css.href='https://api.mapbox.com/mapbox-gl-js/v3.15.0/mapbox-gl.css';document.head.append(css);const s=document.createElement('script');s.src='https://api.mapbox.com/mapbox-gl-js/v3.15.0/mapbox-gl.js';s.onload=resolve;s.onerror=reject;document.head.append(s);});}
+        await mapScript;
+      }
+      if(cancelled)return;
+      map=new window.mapboxgl.Map({container:mapHost,accessToken:activeMapToken,style:'mapbox://styles/mapbox/standard',center:[174.792,-41.301],zoom:15.7,pitch:58,bearing:0,config:{basemap:{theme:'monochrome',lightPreset:'day',show3dObjects:true}}});
+      map.addControl(new window.mapboxgl.NavigationControl());
+      map.on('style.load',()=>{if(!map.getSource('hill-dem'))map.addSource('hill-dem',{type:'raster-dem',url:'mapbox://mapbox.mapbox-terrain-dem-v1',tileSize:512,maxzoom:14});map.setTerrain({source:'hill-dem',exaggeration:1});});
+      map.on('error',e=>{mapError=e.error?.message||'Mapbox map error';});
+      requestAnimationFrame(()=>map.resize());
+    }catch(e){mapError=e?.message||'Unable to load Mapbox GL';mapScript=null;}
+  }
   let scene;
   let status=$state('Loading elevation tiles and cars…');
   let hud=$state({speed:0,elapsed:0,progress:0,finished:false,length:0,trees:0,source:'loading'});
   let landscape=$state(true),satellite=$state(true),historical=$state(true),road=$state(true), trees=$state(true),wire=$state(false),markers=$state(true);
   let error=$state('');
   let token=$state(''), remember=$state(true), started=$state(false), cancelled=false;
-  onMount(()=>{try{token=import.meta.env.VITE_MAPBOX_TOKEN||localStorage.getItem('hillclimb-mapbox-token')||'';}catch{}if(import.meta.env.VITE_MAPBOX_TOKEN)launch(true);return ()=>{cancelled=true;scene?.dispose();};});
+  onMount(()=>{try{token=import.meta.env.VITE_MAPBOX_TOKEN||localStorage.getItem('hillclimb-mapbox-token')||'';}catch{}if(import.meta.env.VITE_MAPBOX_TOKEN)launch(true);return ()=>{cancelled=true;map?.remove();scene?.dispose();};});
   function launch(useToken=true){
     if(started)return;
     const key=useToken?token.trim():'';
     if(key&&!key.startsWith('pk.')){error='Enter a public Mapbox token beginning with pk.';return;}
     try{if(remember&&key)localStorage.setItem('hillclimb-mapbox-token',key);else localStorage.removeItem('hillclimb-mapbox-token');}catch{}
-    started=true;error='';
+    activeMapToken=key;started=true;error='';
     createHillclimb(canvas,(h)=>hud=h,{trees,mapboxToken:key,historicalUrl:import.meta.env.VITE_HILLCLIMB_MOSAIC_URL||'/history/alexandra-mosaic.jpg'}).then(result=>{
       if(cancelled){result.dispose();return;}
       scene=result;scene.setLandscape(landscape);scene.setSatellite(satellite);scene.setHistoricalVisible(historical);status='Experimental road and 3D terrain ready';
@@ -29,6 +50,7 @@
 </svelte:head>
 <div class="hill">
   <canvas bind:this={canvas}></canvas>
+  <div class="vector-map" class:active={vectorMode} bind:this={mapHost}></div>
   {#if !started}<div class="token-overlay"><section><h2>Alexandra Road Hillclimb</h2><p>Enter your public Mapbox access token to load satellite imagery and terrain.</p><input type="password" placeholder="pk.…" bind:value={token}/><label><input type="checkbox" bind:checked={remember}/> Remember on this browser</label>{#if error}<p class="error">{error}</p>{/if}<button onclick={()=>launch(true)}>Start game</button> <button onclick={()=>launch(false)}>Continue without entering a token</button></section></div>{/if}
   <header>
     <a href="/">← Waterfront Racer</a>
@@ -43,6 +65,8 @@
   </aside>
   <section class="panel">
     <strong>Hillclimb development tools</strong>
+    <button onclick={toggleVector}>{vectorMode?'Return to driving view':'Mapbox 3D streets'}</button>
+    {#if vectorMode}<p>Independent modern map reference · drag to pan, right-drag to orbit, scroll to zoom.</p>{#if mapError}<p class="error">{mapError}</p>{/if}{/if}
     <p class="status">{status}</p>
     {#if error}<p class="error">{error}</p>{/if}
     <label><input type="checkbox" bind:checked={landscape} onchange={()=>scene?.setLandscape(landscape)}/> Surrounding city landscape</label>
@@ -63,6 +87,7 @@
 <style>
 :global(body){margin:0;background:#101718;color:#fff;font-family:system-ui,Arial,sans-serif}
 .hill{position:fixed;inset:0;overflow:hidden;background:#121c22}
+ .vector-map{position:absolute;inset:0;visibility:hidden;pointer-events:none}.vector-map.active{visibility:visible;pointer-events:auto}
 canvas{display:block;width:100%;height:100%}
 header{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 20px;background:linear-gradient(#091015e8,#09101500)}
 header a{color:#fff;text-decoration:none;font-size:13px}header strong{font-weight:900;letter-spacing:2px}header small{display:block;text-align:center;font-size:9px;letter-spacing:2px;color:#eac366}
