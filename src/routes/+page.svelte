@@ -644,7 +644,7 @@
               <em>Coming soon</em>
               <p class="eyebrow small">— WELLINGTON —</p>
               <b>PORT <i>ROAD</i></b>
-              <span>Waterloo Quay and Aotea Quay, through the port gates</span>
+              <span>Port Road Drags, Seaview, Lower Hutt</span>
             </div>
           </div>
         </div>
