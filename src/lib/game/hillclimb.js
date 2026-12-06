@@ -29,6 +29,26 @@ const px=photoEnd[0]-photoStart[0],py=photoEnd[1]-photoStart[1];
 const gx=(endGps[0]-startGps[0])*mLon,gy=(startGps[1]-endGps[1])*mLat;
 const den=px*px+py*py, a=(gx*px+gy*py)/den,b=(gy*px-gx*py)/den;
 export const INITIAL_WAYPOINTS=PHOTO_TRACE.map(([x,y])=>{const u=x-photoStart[0],v=y-photoStart[1];return [startGps[0]+(a*u-b*v)/mLon,startGps[1]-(b*u+a*v)/mLat];});
+
+// Use connected OSM road segments, starting at the southern end, rather than
+// stretching the photo trace between guessed coordinates.
+async function geographicRoad(){
+ const q='[out:json][timeout:25];way["highway"]["name"="Alexandra Road"](-41.325,174.77,-41.29,174.82);out geom;';
+ const res=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(q),{signal:AbortSignal.timeout(30000)});
+ if(!res.ok)throw new Error('Road data unavailable');
+ const data=await res.json(), edges=new Map(), pts=new Map();
+ const key=p=>p.lon.toFixed(7)+','+p.lat.toFixed(7);
+ for(const w of data.elements){for(let i=1;i<(w.geometry?.length||0);i++){const a=w.geometry[i-1],b=w.geometry[i],ka=key(a),kb=key(b);pts.set(ka,[a.lon,a.lat]);pts.set(kb,[b.lon,b.lat]);if(!edges.has(ka))edges.set(ka,new Set());if(!edges.has(kb))edges.set(kb,new Set());edges.get(ka).add(kb);edges.get(kb).add(ka);}}
+ const start=[...pts.keys()].sort((a,b)=>pts.get(a)[1]-pts.get(b)[1])[0];
+ if(!start)throw new Error('No Alexandra Road data');
+ const prev=new Map([[start,null]]), queue=[start];
+ for(let i=0;i<queue.length;i++)for(const n of edges.get(queue[i])||[])if(!prev.has(n)){prev.set(n,queue[i]);queue.push(n);}
+ let end=queue.sort((a,b)=>pts.get(b)[1]-pts.get(a)[1])[0], route=[];
+ while(end!==null){route.push(pts.get(end));end=prev.get(end);}
+ route.reverse();if(route.length<10||route.at(-1)[1]-route[0][1]<.006)throw new Error('Incomplete Alexandra Road reference');
+ return route;
+}
+
 const clamp = (a, lo, hi) => Math.max(lo, Math.min(hi, a));
 function seeded(n) { return (Math.sin(n*127.1+13.2)*43758.5453)%1; }
 function random(n) { const x=seeded(n);return x<0?x+1:x; }
@@ -53,7 +73,7 @@ export async function createHillclimb(canvas, onUpdate, opts={}) {
   const sun=new THREE.DirectionalLight('#fff1d9',2.2);sun.position.set(-150,380,120);scene.add(sun);
   const terrain=await loadTerrain({mapboxToken:opts.mapboxToken||''});
   const elev=(x,z)=>terrain.elevation(x,z) ?? 65;
-  const gps=opts.waypoints||INITIAL_WAYPOINTS;
+  const gps=opts.waypoints||await geographicRoad();
   const world=gps.map(([lon,lat])=>{const [x,z]=gpsToWorld(lon,lat);return new THREE.Vector3(x,0,z);});
   const curve=new THREE.CatmullRomCurve3(world,false,'centripetal');
   const pointCount=520;
