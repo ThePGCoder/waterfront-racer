@@ -56,11 +56,12 @@
       onAdd(m,gl){renderer=new THREE.WebGLRenderer({canvas:m.getCanvas(),context:gl,antialias:true});renderer.autoClear=false;},
       render(gl,matrix){
         if(!driving)return;
-        const altitude=map.queryTerrainElevation(position)||0;
+        const altitude=map.queryTerrainElevation(position,{exaggerated:true})??0;
         const coord=window.mapboxgl.MercatorCoordinate.fromLngLat(position,altitude+.15);
         const s=coord.meterInMercatorCoordinateUnits();
-        const transform=new THREE.Matrix4().makeTranslation(coord.x,coord.y,coord.z).multiply(new THREE.Matrix4().makeScale(s,-s,s)).multiply(new THREE.Matrix4().makeRotationZ(-heading*Math.PI/180)).multiply(new THREE.Matrix4().makeRotationX(Math.PI/2));
+        const transform=new THREE.Matrix4().makeTranslation(coord.x,coord.y,coord.z).multiply(new THREE.Matrix4().makeScale(s,-s,s)).multiply(new THREE.Matrix4().makeRotationZ(heading*Math.PI/180)).multiply(new THREE.Matrix4().makeRotationX(Math.PI/2));
         camera.projectionMatrix.fromArray(matrix).multiply(transform);
+        camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
         renderer.resetState();renderer.render(world,camera);
       },onRemove(){renderer?.dispose();}
     });
@@ -76,9 +77,9 @@
         await mapScript;
       }
       if(cancelled)return;
-      map=new window.mapboxgl.Map({container:mapHost,accessToken:activeMapToken,style:'mapbox://styles/mapbox/standard',center:spawn,zoom:17,pitch:58,bearing:0,config:{basemap:{theme:'default',lightPreset:'day',show3dObjects:true}}});
+      map=new window.mapboxgl.Map({container:mapHost,accessToken:activeMapToken,style:'mapbox://styles/mapbox/standard',projection:'mercator',center:spawn,zoom:17,pitch:58,bearing:0,config:{basemap:{theme:'default',lightPreset:'day',show3dObjects:true}}});
       map.addControl(new window.mapboxgl.NavigationControl());map.on('click',pickSpawn);map.getCanvas().addEventListener('wheel',wheelDrive,{passive:false,capture:true});
-      map.on('style.load',()=>{if(!map.getSource('hill-dem'))map.addSource('hill-dem',{type:'raster-dem',url:'mapbox://mapbox.mapbox-terrain-dem-v1',tileSize:512,maxzoom:14});map.setTerrain({source:'hill-dem',exaggeration:1});addDriveCar().catch(e=>mapError=e.message);});
+      map.on('style.load',()=>{if(!map.getSource('hill-dem'))map.addSource('hill-dem',{type:'raster-dem',url:'mapbox://mapbox.mapbox-terrain-dem-v1',tileSize:512,maxzoom:14});map.setProjection('mercator');map.setTerrain({source:'hill-dem',exaggeration:1});addDriveCar().catch(e=>mapError=e.message);});
       map.on('error',e=>{mapError=e.error?.message||'Mapbox map error';});
       requestAnimationFrame(()=>map.resize());
     }catch(e){mapError=e?.message||'Unable to load Mapbox GL';mapScript=null;}
