@@ -22,7 +22,7 @@
 
   // ---------------- menu pages, race settings (kept on this device) ----------------
   let page = $state('race'); // race | controls | leaderboard | credits
-  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto', quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
+  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto', steering: 'tilt', sensitivity: 30, quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
   let settings = $state({ ...DEFAULTS });
   try {
     Object.assign(settings, JSON.parse(localStorage.getItem('w500-settings') ?? '{}'));
@@ -64,6 +64,61 @@
   // touch controls: on phones and tablets (or forced on/off from the Controls page)
   let coarse = $state(false);
   const showTouch = $derived(settings.touch === 'on' || (settings.touch === 'auto' && coarse));
+  let tiltActive = $state(false);
+  let tiltMessage = $state('');
+  let steeringValue = $state(0);
+  let neutral = null;
+  let sensorTimer;
+  let wheelStart = null;
+  function setSteering(value) {
+    steeringValue = Math.max(-1, Math.min(1, value));
+    if (game) game.mobileSteer = steeringValue;
+  }
+  function stopSteering() {
+    clearTimeout(sensorTimer);
+    tiltActive = false;
+    neutral = null;
+    wheelStart = null;
+    steeringValue = 0;
+    if (game) game.mobileSteer = undefined;
+  }
+  function orientation(e) {
+    if (!tiltActive || !game || inMenu) return;
+    const angle = screen.orientation?.angle ?? window.orientation ?? 0;
+    const raw = Math.abs(angle) === 90 ? e.beta * (angle === 90 ? 1 : -1) : e.gamma * (Math.abs(angle) === 180 ? -1 : 1);
+    if (e.beta == null || e.gamma == null || !Number.isFinite(raw)) return;
+    clearTimeout(sensorTimer);
+    if (neutral === null) neutral = raw;
+    const delta = ((raw - neutral + 540) % 360) - 180;
+    const target = Math.abs(delta) < 3 ? 0 : Math.sign(delta) * (Math.abs(delta) - 3) / Math.max(8, settings.sensitivity - 3);
+    setSteering(steeringValue * 0.65 + Math.max(-1, Math.min(1, target)) * 0.35);
+    sensorTimer = setTimeout(() => { stopSteering(); tiltMessage = 'Motion unavailable. Use arrows or try again.'; }, 2000);
+  }
+  async function enableTilt() {
+    stopSteering();
+    tiltMessage = '';
+    try {
+      const sensor = window.DeviceOrientationEvent;
+      if (!sensor || (typeof sensor.requestPermission === 'function' && await sensor.requestPermission() !== 'granted')) throw new Error('Motion unavailable');
+      tiltActive = true;
+      sensorTimer = setTimeout(() => { stopSteering(); tiltMessage = 'Motion unavailable. Use arrows or try again.'; }, 2500);
+    } catch {
+      tiltMessage = 'Motion unavailable. Use arrows or try again.';
+    }
+  }
+  function wheelDown(e) {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    wheelStart = e.clientX;
+    setSteering(0);
+  }
+  function wheelMove(e) {
+    if (wheelStart !== null) setSteering((e.clientX - wheelStart) / 55);
+  }
+  function wheelUp() {
+    wheelStart = null;
+    steeringValue = 0;
+    if (game) game.mobileSteer = undefined;
+  }
   function press(key, down) {
     if (!game) return;
     if (down) game.keys.add(key);
@@ -336,6 +391,7 @@
   }
 
   function backToMenu() {
+    stopSteering();
     game?.destroy();
     game = null;
     hud = null;
@@ -355,7 +411,14 @@
       if (e.key === 'Escape' && !inMenu) backToMenu();
     };
     window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
+    window.addEventListener('deviceorientation', orientation);
+    window.addEventListener('blur', stopSteering);
+    return () => {
+      window.removeEventListener('keydown', esc);
+      window.removeEventListener('deviceorientation', orientation);
+      window.removeEventListener('blur', stopSteering);
+      stopSteering();
+    };
   });
   onDestroy(() => {
     stopPreview();
@@ -477,9 +540,23 @@
     </div>
   {/if}
   {#if showTouch && hud.state !== 'finished' && hud.state !== 'retired'}
-    <div class="touch left">
+    <div class="touch left mobile-steering">
+      {#if settings.steering === 'tilt'}
+        {#if tiltActive}
+          <div class="tilt-guide"><span class="tilt-phone" style:transform={'rotate(' + steeringValue * 28 + 'deg)'}>▯</span><b>Tilt phone to steer</b></div>
+          <button class="steer-option" onclick={() => { neutral = null; setSteering(0); }}>Recenter</button>
+        {:else}
+          <button class="steer-option" onclick={enableTilt}>↶ Tilt phone to steer ↷<small>Tap to enable motion</small></button>
+          {#if tiltMessage}<small class="tilt-error">{tiltMessage}</small>{/if}
+        {/if}
+      {:else if settings.steering === 'wheel'}
+        <button class="virtual-wheel" aria-label="Drag steering wheel left or right" style:transform={'rotate(' + steeringValue * 65 + 'deg)'} onpointerdown={wheelDown} onpointermove={wheelMove} onpointerup={wheelUp} onpointercancel={wheelUp} onlostpointercapture={wheelUp}>◉</button>
+      {/if}
+      {#if !tiltActive && settings.steering !== 'wheel'}
       <button aria-label="Steer left" onpointerdown={() => press('arrowleft', true)} onpointerup={() => press('arrowleft', false)} onpointerleave={() => press('arrowleft', false)} onpointercancel={() => press('arrowleft', false)}>◀</button>
       <button aria-label="Steer right" onpointerdown={() => press('arrowright', true)} onpointerup={() => press('arrowright', false)} onpointerleave={() => press('arrowright', false)} onpointercancel={() => press('arrowright', false)}>▶</button>
+      {/if}
+      <button class="steer-option" onclick={() => { stopSteering(); settings.steering = settings.steering === 'tilt' ? 'buttons' : settings.steering === 'buttons' ? 'wheel' : 'tilt'; }}>Steering: {settings.steering}</button>
     </div>
     <div class="touch right">
       <button class="small hb" aria-label="Handbrake" onpointerdown={() => press(' ', true)} onpointerup={() => press(' ', false)} onpointerleave={() => press(' ', false)} onpointercancel={() => press(' ', false)}>HB</button>
@@ -579,6 +656,14 @@
             </div>
           </section>
           <section>
+            <h3>MOBILE STEERING</h3>
+            <div class="years">
+              {#each [['tilt', 'Tilt phone'], ['buttons', 'Buttons'], ['wheel', 'Wheel']] as [v, label]}
+                <button class:sel={settings.steering === v} onclick={() => { stopSteering(); settings.steering = v; }}>{label}</button>
+              {/each}
+            </div>
+            <p class="note">Tilt your phone left or right to steer. Tap enable during a race, holding the phone comfortably to calibrate.</p>
+            <label> Tilt range: {settings.sensitivity}° <input type="range" min="15" max="45" step="5" bind:value={settings.sensitivity} /></label>
             <h3>RACE LENGTH</h3>
             <div class="years">
               {#each LAP_OPTIONS as n}
@@ -2089,4 +2174,11 @@
       top: 30%;
     }
   }
+  .mobile-steering { flex-wrap: wrap; max-width: 230px; align-items: center; }
+  .touch .steer-option { width: auto; height: auto; min-height: 30px; padding: 6px 10px; font-size: 11px; border-radius: 8px; }
+  .steer-option small { display: block; font-size: 10px; }
+  .tilt-guide { display: flex; align-items: center; gap: 8px; color: white; font-size: 12px; text-shadow: 0 1px 4px black; }
+  .tilt-phone { display: inline-block; font-size: 32px; }
+  .tilt-error { color: white; background: #222; padding: 4px; }
+  .touch .virtual-wheel { width: 84px; height: 84px; border-radius: 50%; font-size: 48px; }
 </style>
