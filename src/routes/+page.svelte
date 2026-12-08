@@ -22,7 +22,7 @@
 
   // ---------------- menu pages, race settings (kept on this device) ----------------
   let page = $state('race'); // race | controls | leaderboard | credits
-  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto', steering: 'tilt', sensitivity: 30, quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
+  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto', steering: 'tilt', sensitivity: 50, quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
   let settings = $state({ ...DEFAULTS });
   try {
     Object.assign(settings, JSON.parse(localStorage.getItem('w500-settings') ?? '{}'));
@@ -90,8 +90,8 @@
     clearTimeout(sensorTimer);
     if (neutral === null) neutral = raw;
     const delta = ((raw - neutral + 540) % 360) - 180;
-    const target = Math.abs(delta) < 3 ? 0 : Math.sign(delta) * (Math.abs(delta) - 3) / Math.max(8, settings.sensitivity - 3);
-    setSteering(steeringValue * 0.65 + Math.max(-1, Math.min(1, target)) * 0.35);
+    const target = Math.abs(delta) < 3 ? 0 : Math.sign(delta) * (Math.abs(delta) - 3) / Math.max(20, settings.sensitivity * 1.5 - 3);
+    setSteering(steeringValue * 0.78 + Math.sign(target) * Math.pow(Math.min(1, Math.abs(target)), 1.45) * 0.22);
     sensorTimer = setTimeout(() => { stopSteering(); tiltMessage = 'Motion unavailable. Use arrows or try again.'; }, 2000);
   }
   async function enableTilt() {
@@ -112,7 +112,7 @@
     setSteering(0);
   }
   function wheelMove(e) {
-    if (wheelStart !== null) setSteering((e.clientX - wheelStart) / 55);
+    if (wheelStart !== null) setSteering((e.clientX - wheelStart) / 100);
   }
   function wheelUp() {
     wheelStart = null;
@@ -540,7 +540,7 @@
     </div>
   {/if}
   {#if showTouch && hud.state !== 'finished' && hud.state !== 'retired'}
-    <div class="touch left mobile-steering">
+    <div class="touch left mobile-steering" class:standard-steering={settings.steering === 'buttons' || (settings.steering === 'tilt' && !tiltActive)}>
       {#if settings.steering === 'tilt'}
         {#if tiltActive}
           <div class="tilt-guide"><span class="tilt-phone" style:transform={'rotate(' + steeringValue * 28 + 'deg)'}>▯</span><b>Tilt phone to steer</b></div>
@@ -556,7 +556,6 @@
       <button aria-label="Steer left" onpointerdown={() => press('arrowleft', true)} onpointerup={() => press('arrowleft', false)} onpointerleave={() => press('arrowleft', false)} onpointercancel={() => press('arrowleft', false)}>◀</button>
       <button aria-label="Steer right" onpointerdown={() => press('arrowright', true)} onpointerup={() => press('arrowright', false)} onpointerleave={() => press('arrowright', false)} onpointercancel={() => press('arrowright', false)}>▶</button>
       {/if}
-      <button class="steer-option" onclick={() => { stopSteering(); settings.steering = settings.steering === 'tilt' ? 'buttons' : settings.steering === 'buttons' ? 'wheel' : 'tilt'; }}>Steering: {settings.steering}</button>
     </div>
     <div class="touch right">
       <button class="small hb" aria-label="Handbrake" onpointerdown={() => press(' ', true)} onpointerup={() => press(' ', false)} onpointerleave={() => press(' ', false)} onpointercancel={() => press(' ', false)}>HB</button>
@@ -564,6 +563,7 @@
       <button class="gas" aria-label="Accelerate" onpointerdown={() => press('arrowup', true)} onpointerup={() => press('arrowup', false)} onpointerleave={() => press('arrowup', false)} onpointercancel={() => press('arrowup', false)}>GAS</button>
     </div>
     <div class="touch top">
+      <button class="steer-option" onclick={() => { stopSteering(); settings.steering = settings.steering === 'tilt' ? 'buttons' : settings.steering === 'buttons' ? 'wheel' : 'tilt'; }}>{settings.steering === 'tilt' ? 'TILT' : settings.steering === 'buttons' ? 'ARROWS' : 'WHEEL'}</button>
       <button aria-label="Change camera" onclick={() => tap('c')}>CAM</button>
       <button aria-label="Reset car to track" onclick={() => tap('r')}>RESET</button>
     </div>
@@ -663,7 +663,7 @@
               {/each}
             </div>
             <p class="note">Tilt your phone left or right to steer. Tap enable during a race, holding the phone comfortably to calibrate.</p>
-            <label> Tilt range: {settings.sensitivity}° <input type="range" min="15" max="45" step="5" bind:value={settings.sensitivity} /></label>
+            <label> Tilt range: {settings.sensitivity}° <input type="range" min="25" max="75" step="5" bind:value={settings.sensitivity} /></label>
             <h3>RACE LENGTH</h3>
             <div class="years">
               {#each LAP_OPTIONS as n}
@@ -2174,7 +2174,11 @@
       top: 30%;
     }
   }
-  .mobile-steering { flex-wrap: wrap; max-width: 230px; align-items: center; }
+  .mobile-steering { flex-wrap: nowrap; align-items: center; }
+  .standard-steering > .steer-option, .standard-steering > .tilt-error { position: absolute; bottom: calc(100% + 8px); left: 0; white-space: nowrap; }
+  .standard-steering > .tilt-error { bottom: calc(100% + 54px); white-space: normal; width: 170px; }
+  .touch.top { top: 42%; }
+  @media (max-height: 480px) and (orientation: landscape) { .touch.top { top: 28%; gap: 4px; } .touch.top button { height: 30px; font-size: 10px; } }
   .touch .steer-option { width: auto; height: auto; min-height: 30px; padding: 6px 10px; font-size: 11px; border-radius: 8px; }
   .steer-option small { display: block; font-size: 10px; }
   .tilt-guide { display: flex; align-items: center; gap: 8px; color: white; font-size: 12px; text-shadow: 0 1px 4px black; }
