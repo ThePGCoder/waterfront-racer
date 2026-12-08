@@ -326,6 +326,7 @@ export class Game {
       steer: (k.has('arrowright') || k.has('d') ? 1 : 0) - (k.has('arrowleft') || k.has('a') ? 1 : 0),
       handbrake: k.has(' ')
     };
+    if (Number.isFinite(this.mobileSteer)) inp.steer = this.mobileSteer;
     const gp = navigator.getGamepads?.()[0];
     if (gp) {
       const ax = gp.axes[0] ?? 0;
