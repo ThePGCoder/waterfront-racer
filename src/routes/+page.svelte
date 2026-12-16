@@ -717,22 +717,22 @@
       <section class="soon">
         <h3>MORE WELLINGTON EVENTS</h3>
         <div class="soonrow">
-          <div class="sooncard" style="background-image: url('/menu/hillclimb.jpg')">
-            <div class="shade">
-              <em>Coming soon</em>
-              <p class="eyebrow small">— WELLINGTON —</p>
-              <b>HILL <i>CLIMB</i></b>
-              <span>Mt Victoria · up Alexandra Road to the lookout, against the clock</span>
-            </div>
-          </div>
           <a class="sooncard playable" href={'/port-road?car=' + model} style="background-image: url('/menu/portroad.jpg')">
             <div class="shade">
-              <em>Race now →</em>
+              <em>Race Port Road →</em>
               <p class="eyebrow small">— WELLINGTON —</p>
               <b>PORT <i>ROAD</i></b>
               <span>⅛-mile drags · Seaview, Lower Hutt</span>
             </div>
           </a>
+          <div class="sooncard" style="background-image: url('/menu/hillclimb.jpg')">
+            <div class="shade">
+              <em>Hill Climb · In development</em>
+              <p class="eyebrow small">— WELLINGTON —</p>
+              <b>HILL <i>CLIMB</i></b>
+              <span>Mt Victoria · up Alexandra Road to the lookout, against the clock</span>
+            </div>
+          </div>
         </div>
       </section>
     {:else if page === 'controls'}
