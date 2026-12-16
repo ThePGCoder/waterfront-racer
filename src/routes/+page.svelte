@@ -638,6 +638,7 @@
     {#if page === 'race'}
       <div class="racegrid">
         <div class="pickers">
+          <a class="port" href={'/port-road?car=' + model}>PORT ROAD DRAGS　·　SEAVIEW　·　⅛ MILE　→</a>
           <section>
             <h3>YEAR</h3>
             <div class="years">
@@ -1408,6 +1409,15 @@
     gap: 20px;
     align-items: flex-start;
   }
+  .port {
+    background: var(--orange);
+    color: #08122a;
+    padding: 15px;
+    text-align: center;
+    font-weight: 900;
+    text-decoration: none;
+  }
+  .port:hover { background: white; }
   .pickers {
     flex: 999 1 520px;
     display: flex;
