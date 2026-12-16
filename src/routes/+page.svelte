@@ -638,7 +638,6 @@
     {#if page === 'race'}
       <div class="racegrid">
         <div class="pickers">
-          <a class="port" href={'/port-road?car=' + model}>PORT ROAD DRAGS　·　SEAVIEW　·　⅛ MILE　→</a>
           <section>
             <h3>YEAR</h3>
             <div class="years">
@@ -717,20 +716,20 @@
       <section class="soon">
         <h3>MORE WELLINGTON EVENTS</h3>
         <div class="soonrow">
-          <a class="sooncard playable" href={'/port-road?car=' + model} style="background-image: url('/menu/portroad.jpg')">
-            <div class="shade">
-              <em>Race Port Road →</em>
-              <p class="eyebrow small">— WELLINGTON —</p>
-              <b>PORT <i>ROAD</i></b>
-              <span>⅛-mile drags · Seaview, Lower Hutt</span>
-            </div>
-          </a>
           <div class="sooncard" style="background-image: url('/menu/hillclimb.jpg')">
             <div class="shade">
-              <em>Hill Climb · In development</em>
+              <em>Coming soon</em>
               <p class="eyebrow small">— WELLINGTON —</p>
               <b>HILL <i>CLIMB</i></b>
               <span>Mt Victoria · up Alexandra Road to the lookout, against the clock</span>
+            </div>
+          </div>
+          <div class="sooncard" style="background-image: url('/menu/portroad.jpg')">
+            <div class="shade">
+              <em>Coming soon</em>
+              <p class="eyebrow small">— WELLINGTON —</p>
+              <b>PORT <i>ROAD</i></b>
+              <span>Port Road Drags, Seaview, Lower Hutt</span>
             </div>
           </div>
         </div>
@@ -1333,9 +1332,6 @@
     font-family: inherit;
     box-shadow: 0 6px 24px rgba(242, 107, 29, 0.35);
   }
-  .playable { color: white; text-decoration: none; }
-  .playable:hover, .playable:focus-visible { outline: 3px solid var(--orange); }
-  .sooncard.playable em { background: var(--orange); color: #08122a; }
   .soonrow {
     display: flex;
     gap: 14px;
@@ -1412,15 +1408,6 @@
     gap: 20px;
     align-items: flex-start;
   }
-  .port {
-    background: var(--orange);
-    color: #08122a;
-    padding: 15px;
-    text-align: center;
-    font-weight: 900;
-    text-decoration: none;
-  }
-  .port:hover { background: white; }
   .pickers {
     flex: 999 1 520px;
     display: flex;
