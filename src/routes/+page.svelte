@@ -725,14 +725,14 @@
               <span>Mt Victoria · up Alexandra Road to the lookout, against the clock</span>
             </div>
           </div>
-          <div class="sooncard" style="background-image: url('/menu/portroad.jpg')">
+          <a class="sooncard playable" href={'/port-road?car=' + model} style="background-image: url('/menu/portroad.jpg')">
             <div class="shade">
-              <em>Coming soon</em>
+              <em>Race now →</em>
               <p class="eyebrow small">— WELLINGTON —</p>
               <b>PORT <i>ROAD</i></b>
-              <span>Port Road Drags, Seaview, Lower Hutt</span>
+              <span>⅛-mile drags · Seaview, Lower Hutt</span>
             </div>
-          </div>
+          </a>
         </div>
       </section>
     {:else if page === 'controls'}
@@ -1333,6 +1333,9 @@
     font-family: inherit;
     box-shadow: 0 6px 24px rgba(242, 107, 29, 0.35);
   }
+  .playable { color: white; text-decoration: none; }
+  .playable:hover, .playable:focus-visible { outline: 3px solid var(--orange); }
+  .sooncard.playable em { background: var(--orange); color: #08122a; }
   .soonrow {
     display: flex;
     gap: 14px;
