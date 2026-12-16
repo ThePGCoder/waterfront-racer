@@ -116,10 +116,10 @@
    };
  });
 </script>
-<svelte:head><title>Port Road Drags | Wellington Street Races</title></svelte:head>
+<svelte:head><meta name="robots" content="noindex,nofollow" /><title>Port Road Drags | Wellington Street Races</title></svelte:head>
 <main>
  <canvas bind:this={canvas}></canvas>
- <header><a href="/">← Circuit</a><strong>PORT ROAD <em>DRAGS</em></strong><span>SEAVIEW · ⅛ MILE</span></header>
+ <header><a href="/">← Circuit</a><strong>PORT ROAD <em>DRAGS</em></strong><span>PREVIEW · SEAVIEW · ⅛ MILE</span></header>
  <div class="lights" class:go={signal==='Green'||signal==='Go'} class:red={signal==='Red light'}>{signal}</div>
  <footer>
   <div>{speed} km/h　 {distance.toFixed(1)} / 201.2 m　 Best total {best?best+' s':'—'}</div>
