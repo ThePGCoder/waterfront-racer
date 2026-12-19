@@ -1,0 +1,359 @@
+<script>
+  import { onMount } from 'svelte';
+  import { Track, pointInPoly } from '$lib/game/track.js';
+  import {
+    PHOTO_1993, PHOTO_1988, PHOTO_BOUNDS, EXTENDED_BOUNDS, GRID_SIZE, SURVEY_STORAGE,
+    gridAt, parseGrid, gridCells, worldToPixel, pointInPhoto, polygonArea, validFootprint, centroid, footprintBounds,
+    buildingCatalogue, normalizeRecord, importSurvey, exportSurvey, mergeCatalogue, referenceText, round
+  } from '$lib/game/survey.js';
+
+  const catalogue=buildingCatalogue(1993);
+  const track=new Track('revised');
+  const trackPath=track.samples.filter((_,i)=>i%3===0).map((p,i)=>(i?'L':'M')+p.x.toFixed(2)+','+p.z.toFixed(2)).join(' ')+'Z';
+  const photoTransform=p=>'translate('+p.x+' '+p.z+') rotate(-90)';
+  const ptsString=pts=>pts.map(p=>p.join(',')).join(' ');
+  const cellBounds=cell=>({minX:cell.x,minZ:cell.z,maxX:cell.x+GRID_SIZE,maxZ:cell.z+GRID_SIZE});
+  const regions=[
+    {name:'Frank Kitts & lagoon',x:-25,z:-102,span:390},
+    {name:'Queens Wharf',x:28,z:-365,span:490},
+    {name:'Cable Street',x:125,z:200,span:570},
+    {name:'Railway Station',x:45,z:-995,span:480},
+    {name:'Chaffers (1988)',x:610,z:290,span:620,early:true}
+  ];
+
+  let svg=$state(null),viewport=$state(null),fileInput=$state(null),listSearch=$state(null);
+  let width=$state(900),height=$state(650),cam=$state({x:-25,z:-170,scale:1.05});
+  let earlier=$state(false),showGrid=$state(true),showBuildings=$state(true),showTrack=$state(true),showLabels=$state(true);
+  let drafts=$state([]),selectedId=$state(null),activeCell=$state(null),hover=$state(null);
+  let query=$state(''),scope=$state('all'),mode=$state('select'),points=$state([]),anchor=$state(null),editingId=$state(null);
+  let name=$state(''),modelHeight=$state(''),geometry=$state('base'),notes=$state(''),source=$state('1993');
+  let status=$state(''),error=$state(''),ready=$state(false),storageOkay=$state(true),photoReady=$state(false),photoError=$state(false);
+  let gesture=null,resizeObserver;
+
+  const bounds=$derived(earlier?EXTENDED_BOUNDS:PHOTO_BOUNDS);
+  const cells=$derived(gridCells(bounds));
+  const rows=$derived(mergeCatalogue(catalogue,drafts));
+  const chosen=$derived(rows.find(r=>r.id===selectedId)??null);
+  const visibleRows=$derived(rows.filter(r=>earlier||pointInPhoto(...centroid(r.pts))));
+  const list=$derived(rows.filter(r=>{
+    const text=(r.name+' '+r.id+' '+r.grid+' '+(r.sourceKey??'')).toLowerCase();
+    return (!query||text.includes(query.trim().toLowerCase()))&&(scope!=='drafts'||r.edited)&&(scope!=='cell'||activeCell&&r.grid===activeCell.label);
+  }));
+  const view=$derived({x:cam.x-width*cam.scale/2,z:cam.z-height*cam.scale/2,w:width*cam.scale,h:height*cam.scale});
+  const scaleMeters=$derived([5,10,20,50,100,200,500].reduce((best,n)=>Math.abs(n/cam.scale-85)<Math.abs(best/cam.scale-85)?n:best,5));
+  const viewBox=$derived([view.x,view.z,view.w,view.h].join(' '));
+  const displayedCells=$derived(cells.filter(c=>c.x+GRID_SIZE>view.x&&c.x<view.x+view.w&&c.z+GRID_SIZE>view.z&&c.z<view.z+view.h));
+  const filteredMapRows=$derived(visibleRows.filter(r=>{const c=centroid(r.pts);return c[0]>view.x-160&&c[0]<view.x+view.w+160&&c[1]>view.z-160&&c[1]<view.z+view.h+160;}));
+  const hoverRef=$derived(hover?gridAt(...hover):null);
+  const currentPoint=$derived(points.length?centroid(points):chosen?centroid(chosen.pts):anchor);
+  const currentGrid=$derived(currentPoint?gridAt(...currentPoint):activeCell);
+  const selectedBounds=$derived(chosen?footprintBounds(chosen.pts):null);
+
+  function announce(text){status=text;error='';}
+  function fail(text){error=text;status='';}
+  function saveDrafts(next){
+    drafts=next;
+    try{localStorage.setItem(SURVEY_STORAGE,JSON.stringify(exportSurvey(next)));storageOkay=true;}
+    catch{storageOkay=false;fail('Local storage unavailable. Download your survey before leaving.');}
+  }
+  function viewAt(x,z,scale){
+    cam={x:Math.max(bounds.minX-100,Math.min(bounds.maxX+100,x)),z:Math.max(bounds.minZ-100,Math.min(bounds.maxZ+100,z)),scale:Math.max(.075,Math.min(5,scale))};
+  }
+  function fit(b=bounds,padding=45){
+    viewAt((b.minX+b.maxX)/2,(b.minZ+b.maxZ)/2,Math.max((b.maxX-b.minX+padding*2)/width,(b.maxZ-b.minZ+padding*2)/height));
+  }
+  function focusRegion(r){
+    if(r.early)earlier=true;
+    viewAt(r.x,r.z,r.span/Math.min(width,height));
+    activeCell=gridAt(r.x,r.z);
+  }
+  function zoom(f,world=[cam.x,cam.z]){
+    const next=Math.max(.075,Math.min(5,cam.scale*f));
+    const ratio=next/cam.scale;
+    viewAt(world[0]+(cam.x-world[0])*ratio,world[1]+(cam.z-world[1])*ratio,next);
+  }
+  function position(e){
+    const rect=svg?.getBoundingClientRect();if(!rect?.width)return null;
+    return [view.x+(e.clientX-rect.left)/rect.width*view.w,view.z+(e.clientY-rect.top)/rect.height*view.h];
+  }
+  function onWheel(e){e.preventDefault();const p=position(e);if(p)zoom(Math.exp(Math.max(-160,Math.min(160,e.deltaY))*.0025),p);}
+  function pointerDown(e){
+    if(e.button!==0&&e.button!==1)return;
+    gesture={id:e.pointerId,x:e.clientX,y:e.clientY,start:{...cam},moved:false};
+    svg.setPointerCapture?.(e.pointerId);
+  }
+  function pointerMove(e){
+    hover=position(e);
+    if(!gesture||e.pointerId!==gesture.id)return;
+    const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
+    if(Math.hypot(dx,dy)>4)gesture.moved=true;
+    if(gesture.moved)viewAt(gesture.start.x-dx*gesture.start.scale,gesture.start.z-dy*gesture.start.scale,gesture.start.scale);
+  }
+  function pointerUp(e){
+    if(!gesture||e.pointerId!==gesture.id)return;
+    const moved=gesture.moved;gesture=null;
+    if(svg.hasPointerCapture?.(e.pointerId))svg.releasePointerCapture(e.pointerId);
+    if(!moved&&e.button!==1){const p=position(e);if(p)mapClick(p);}
+  }
+  function mapClick(p){
+    if(!pointInPhoto(...p)&&!(earlier&&pointInPoly(...p,PHOTO_1988.coverage)))return fail('That point is outside the displayed historical photograph.');
+    activeCell=gridAt(...p);hover=p;
+    if(mode==='draw'){
+      if(points.length>=200)return fail('A footprint is limited to 200 corners.');
+      if(points.length>=3&&Math.hypot(points[0][0]-p[0],points[0][1]-p[1])<Math.max(.25,cam.scale*9))return finishOutline();
+      points=[...points,p.map(v=>round(v))];return;
+    }
+    if(mode==='pin'){
+      points=[p.map(v=>round(v))];geometry='pin';mode='form';anchor=p;
+      source=pointInPhoto(...p)?'1993':'1988';
+      announce('Pin placed. Name the building and save the reference.');return;
+    }
+    if(mode==='form')return;
+    const hit=filteredMapRows.filter(r=>r.pts.length>=3&&pointInPoly(...p,r.pts)||r.pts.length===1&&Math.hypot(r.pts[0][0]-p[0],r.pts[0][1]-p[1])<cam.scale*15)
+      .sort((a,b)=>(a.pts.length===1?0:polygonArea(a.pts))-(b.pts.length===1?0:polygonArea(b.pts)))[0];
+    if(hit&&showBuildings)select(hit,false);else {selectedId=null;anchor=p;scope='cell';announce('Grid '+activeCell?.label+' selected. Choose a building, or mark a new one.');}
+  }
+  function select(r,move=true){
+    if(!r)return;
+    selectedId=r.id;editingId=null;mode='select';points=[];anchor=null;error='';
+    const c=centroid(r.pts);activeCell=gridAt(...c);
+    if(move){
+      if(!pointInPhoto(...c))earlier=true;
+      const b=footprintBounds(r.pts);
+      fit(b,65);scope='all';
+    }
+  }
+  function gotoGrid(){
+    const cell=parseGrid(query);if(!cell)return fail('Enter a grid reference such as K21.');
+    if(cell.x>EXTENDED_BOUNDS.maxX||cell.z>EXTENDED_BOUNDS.maxZ)return fail('This grid square is outside the historical aerials.');
+    if(cell.x>PHOTO_BOUNDS.maxX||cell.z>PHOTO_BOUNDS.maxZ)earlier=true;
+    activeCell=cell;selectedId=null;query='';scope='cell';fit(cellBounds(cell),75);announce('Grid '+cell.label+' selected.');
+  }
+  function startNew(kind){
+    editingId=null;selectedId=null;points=[];mode=kind;name='';modelHeight='';notes='';geometry=kind==='pin'?'pin':'base';source=earlier&&anchor&&!pointInPhoto(...anchor)?'1988':'1993';
+    if(kind==='pin'&&anchor){points=[anchor.map(v=>round(v))];mode='form';}
+    announce(kind==='draw'?'Click each building corner. Click the first corner or Finish outline to close.':mode==='form'?'Name the pin and save.':'Click the building on the aerial.');
+  }
+  function edit(r,redraw=false){
+    editingId=r.id;selectedId=r.id;name=r.name;modelHeight=r.height??'';notes=r.notes??'';source=r.source==='1988'||!pointInPhoto(...centroid(r.pts))?'1988':'1993';geometry=r.geometry??'base';
+    if(redraw){mode='draw';points=[];if(!pointInPhoto(...centroid(r.pts)))earlier=true;announce('Trace the corrected footprint; no game data will be changed yet.');}
+    else {mode='form';points=r.pts.map(p=>[...p]);announce('Edit the building name, height or notes.');}
+  }
+  function finishOutline(){
+    if(!validFootprint(points))return fail('Trace at least three distinct corners in order, without crossing edges.');
+    if(geometry==='pin')geometry='base';
+    const c=centroid(points);source=pointInPhoto(...c)?'1993':'1988';mode='form';announce('Outline finished. Confirm the name and footprint type.');
+  }
+  function undoPoint(){points=points.slice(0,-1);error='';}
+  function cancel(){mode='select';points=[];editingId=null;error='';status='';}
+  function save(){
+    try{
+      const prior=editingId?rows.find(r=>r.id===editingId):null;
+      const id=prior?.id??'N'+Date.now().toString(36).toUpperCase()+'-'+Math.random().toString(36).slice(2,5).toUpperCase();
+      const rec=normalizeRecord({id,sourceKey:prior?.sourceKey??null,name,height:modelHeight,geometry,notes,source,style:prior?.style??'',pts:points});
+      const others=drafts.filter(r=>r.id!==id&&(!rec.sourceKey||r.sourceKey!==rec.sourceKey));
+      saveDrafts([...others,rec]);selectedId=rec.id;activeCell=gridAt(...rec.center);mode='select';points=[];editingId=null;scope='all';query='';
+      if(storageOkay)announce('Saved '+rec.grid+' · '+rec.name+' to your survey.');
+    }catch(e){fail(e.message);}
+  }
+  function deleteDraft(r){
+    if(!r.edited)return;
+    if(!confirm('Remove this draft correction? The existing game model is not changed.'))return;
+    saveDrafts(drafts.filter(d=>d.id!==r.id));cancel();selectedId=r.sourceKey?catalogue.find(b=>b.sourceKey===r.sourceKey)?.id??null:null;
+    announce('Draft removed.');
+  }
+  function download(){
+    const blob=new Blob([JSON.stringify(exportSurvey(drafts),null,2)],{type:'application/json'});
+    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='wellington-1993-building-survey.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    announce('Survey JSON downloaded. Send it back in chat so we can build the models.');
+  }
+  async function copy(text,label){
+    try {await navigator.clipboard.writeText(text);announce(label);}
+    catch {fail('Clipboard not available. Download the survey JSON instead.');}
+  }
+  async function loadFile(e){
+    try{
+      const file=e.currentTarget.files?.[0];if(!file)return;
+      const incoming=importSurvey(await file.text());const map=new Map(drafts.map(r=>[r.sourceKey??r.id,r]));
+      for(const r of incoming)map.set(r.sourceKey??r.id,r);
+      saveDrafts([...map.values()]);scope='drafts';query='';announce('Imported '+incoming.length+' building reference(s).');
+    }catch(e){fail(e.message);}finally{if(fileInput)fileInput.value='';}
+  }
+  function keyboard(e){
+    if(e.key==='Escape')cancel();
+    if(mode==='draw'&&e.key==='Enter')finishOutline();
+    if(mode==='draw'&&e.key==='Backspace'&&!['INPUT','TEXTAREA'].includes(e.target?.tagName)){e.preventDefault();undoPoint();}
+  }
+  onMount(()=>{
+    try {const val=localStorage.getItem(SURVEY_STORAGE);if(val)drafts=importSurvey(val);}
+    catch {storageOkay=false;error='A saved survey could not be loaded. You can import a backup.';}
+    resizeObserver=new ResizeObserver(entries=>{const {width:w,height:h}=entries[0].contentRect;if(w>0&&h>0){width=w;height=h;if(!ready){ready=true;focusRegion(regions[0]);}}});
+    resizeObserver.observe(viewport);
+    svg.addEventListener('wheel',onWheel,{passive:false});window.addEventListener('keydown',keyboard);
+    return()=>{resizeObserver.disconnect();svg?.removeEventListener('wheel',onWheel);window.removeEventListener('keydown',keyboard);};
+  });
+</script>
+
+<svelte:head>
+  <title>1993 Building Survey · Wellington Street Races</title>
+  <meta name="description" content="Trace the historical waterfront buildings on the original 1993 aerial, using a precise 50 metre grid and game coordinates." />
+</svelte:head>
+<div class="survey">
+  <header>
+    <div class="identity"><a href="/" class="back" title="Back to the race">‹ <span>Race</span></a><div><h1>1993 Building Survey</h1><p>Wellington waterfront · 50 m grid</p></div></div>
+    <div class="actions">
+      <span class="save-status"><span class:bad={!storageOkay}></span>{storageOkay?'Saved on this device':'Export to keep your work'}</span>
+      <button onclick={()=>fileInput?.click()}>Import</button>
+      <input type="file" accept=".json,application/json" bind:this={fileInput} onchange={loadFile} hidden />
+      <button onclick={()=>copy(JSON.stringify(exportSurvey(drafts),null,2),'Survey copied. Paste it into our chat.')}>Copy survey</button>
+      <button class="primary" onclick={download}>Export JSON <span class="count">{drafts.length}</span></button>
+    </div>
+  </header>
+
+  <main>
+    <section class="map-pane" aria-label="Historical aerial map">
+      <div class="map-toolbar">
+        <div class="layers">
+          <label><input type="checkbox" bind:checked={showGrid}/> Grid</label>
+          <label><input type="checkbox" bind:checked={showBuildings}/> Buildings</label>
+          <label><input type="checkbox" bind:checked={showLabels}/> IDs</label>
+          <label><input type="checkbox" bind:checked={showTrack}/> Track</label>
+          <label class="early"><input type="checkbox" bind:checked={earlier}/> 1988 extension</label>
+        </div>
+        <select aria-label="Jump to area" onchange={e=>{const r=e.currentTarget.value!==''?regions[Number(e.currentTarget.value)]:null;if(r)focusRegion(r);e.currentTarget.value='';}}><option value="" selected>Jump to area…</option>{#each regions as region,i}<option value={i}>{region.name}</option>{/each}</select>
+      </div>
+      <div class="map-viewport" bind:this={viewport} class:drawing={mode==='draw'||mode==='pin'}>
+        <svg bind:this={svg} viewBox={viewBox} role="img" aria-label="1993 aerial, north up. Drag to pan; click to select or trace."
+          onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={()=>gesture=null} onpointerleave={()=>hover=null}>
+          <defs>
+            <clipPath id="early-aerial"><polygon points={ptsString(PHOTO_1988.coverage)}/></clipPath>
+            <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="3" height="8" fill="#e7b052" opacity=".32"/></pattern>
+          </defs>
+          {#if earlier}
+            <g clip-path="url(#early-aerial)">
+              <image href={PHOTO_1988.url} width={PHOTO_1988.w} height={PHOTO_1988.h} transform={photoTransform(PHOTO_1988)} preserveAspectRatio="none"/>
+            </g>
+          {/if}
+          <image href={PHOTO_1993.url} width={PHOTO_1993.w} height={PHOTO_1993.h} transform={photoTransform(PHOTO_1993)} preserveAspectRatio="none" onload={()=>photoReady=true} onerror={()=>photoError=true}/>
+          {#if earlier}<polygon points={ptsString(PHOTO_1988.coverage)} fill="none" stroke="#f8ad42" stroke-dasharray="7 4" vector-effect="non-scaling-stroke" stroke-width="2"/>{/if}
+          {#if showGrid}
+            <g class="grid-lines" pointer-events="none">
+              {#each displayedCells as cell (cell.label)}
+                <rect x={cell.x} y={cell.z} width={GRID_SIZE} height={GRID_SIZE} fill="none" stroke="#d5e5ee" stroke-opacity=".45" vector-effect="non-scaling-stroke" stroke-width=".65"/>
+                {#if cam.scale<2.9}<text x={cell.x+cam.scale*4} y={cell.z+cam.scale*13} font-size={cam.scale*10} class="grid-label">{cell.label}</text>{/if}
+              {/each}
+            </g>
+          {/if}
+          {#if activeCell}<rect x={activeCell.x} y={activeCell.z} width={GRID_SIZE} height={GRID_SIZE} fill="#f7b347" fill-opacity=".12" stroke="#ffc15a" stroke-width="2" vector-effect="non-scaling-stroke" pointer-events="none"/>{/if}
+          {#if showTrack}<path d={trackPath} fill="none" stroke="#fc8b43" stroke-opacity=".8" stroke-width="2.2" vector-effect="non-scaling-stroke" stroke-dasharray="6 3" pointer-events="none"/>{/if}
+          {#if showBuildings}
+            <g pointer-events="none">
+              {#each filteredMapRows as r (r.id)}
+                {@const c=centroid(r.pts)}
+                {@const selected=r.id===selectedId}
+                {#if r.pts.length===1}<circle cx={c[0]} cy={c[1]} r={cam.scale*(selected?8:5)} fill={selected?'#ffc163':'#f7d18a'} stroke="#14222d" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+                {:else}<polygon points={ptsString(r.pts)} fill={selected?'#ffc163':r.edited?'#ffc163':'#46d6c8'} fill-opacity={selected?.4:r.edited?.27:.12} stroke={selected?'#ffb83f':r.edited?'#ffbe58':'#5ef0db'} stroke-width={selected?2.6:r.edited?1.7:1.1} vector-effect="non-scaling-stroke"/>{/if}
+                {#if (showLabels&&cam.scale<.95)||selected}
+                  <text x={c[0]} y={c[1]} text-anchor="middle" dominant-baseline="central" class:selected-label={selected} class="building-label" font-size={cam.scale*(selected?13:10)}>{r.id}</text>
+                {/if}
+              {/each}
+            </g>
+          {/if}
+          {#if points.length}
+            <g pointer-events="none">
+              {#if points.length>=3}<polygon points={ptsString(points)} fill="#f5a838" fill-opacity=".2" stroke="#ffc063" stroke-width="2.4" vector-effect="non-scaling-stroke"/>
+              {:else if points.length>=2}<polyline points={ptsString(points)} fill="none" stroke="#ffc063" stroke-width="2.4" vector-effect="non-scaling-stroke"/>{/if}
+              {#each points as p,i}<circle cx={p[0]} cy={p[1]} r={cam.scale*(i===0?5.5:4)} stroke="#29313c" stroke-width="1.5" vector-effect="non-scaling-stroke" fill={i===0?'#fff3bc':'#ffb554'}/>{/each}
+              {#if mode==='draw'&&hover}<polyline points={ptsString([points.at(-1),hover])} stroke="#ffdf9b" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" fill="none"/>{/if}
+            </g>
+          {/if}
+          {#if anchor&&mode==='select'}<circle cx={anchor[0]} cy={anchor[1]} r={cam.scale*5} fill="#ffbf54" stroke="#141c22" stroke-width="1.5" vector-effect="non-scaling-stroke" pointer-events="none"/>{/if}
+        </svg>
+        <div class="compass" aria-label="North up"><strong>N</strong><span>↑</span></div>
+        <div class="zoom"><button aria-label="Zoom in" onclick={()=>zoom(.7)}>+</button><button aria-label="Zoom out" onclick={()=>zoom(1.4)}>−</button><button class="fit" onclick={()=>fit()}>Fit</button></div>
+        <div class="map-mode">
+          {#if photoError}<b>Could not load the 1993 aerial.</b>{:else if !photoReady}<b>Loading original aerial…</b>
+          {:else if mode==='draw'}<b>Tracing footprint · {points.length} corners</b><button onclick={undoPoint} disabled={!points.length}>Undo</button><button class="primary" onclick={finishOutline} disabled={points.length<3}>Finish outline</button><button onclick={cancel}>Cancel</button>
+          {:else if mode==='pin'}<b>Click a building to place its pin</b><button onclick={cancel}>Cancel</button>
+          {:else}<span>Drag to pan · scroll to zoom · click building or grid</span>{/if}
+        </div>
+        <div class="map-footer"><div class="scale"><i style:width={scaleMeters/cam.scale+'px'}></i>{scaleMeters} m</div><span>{hoverRef?.label??currentGrid?.label??'—'} {hover?' · X '+round(hover[0],1)+' · Z '+round(hover[1],1):''}</span><span>{earlier?'1993 + 1988 companion':'Original 1993 aerial'}</span></div>
+      </div>
+      <div class="legend"><span><i class="teal"></i> Existing building footprints</span><span><i class="orange"></i> Your survey drafts</span><span><i class="track"></i> Racing line</span><span>North up · world metres</span></div>
+    </section>
+
+    <aside aria-label="Building survey details">
+      <div class="sidebar-header">
+        <h2>Buildings</h2><span>{catalogue.length} existing · {drafts.length} drafts</span>
+      </div>
+      <div class="tools"><button class="primary" onclick={()=>startNew('draw')}>+ Trace building</button><button onclick={()=>startNew('pin')}>+ Mark pin</button></div>
+      {#if mode==='form'||mode==='draw'}
+        <section class="detail editing">
+          <h3>{editingId?'Correct building':'New building reference'}</h3>
+          {#if mode==='draw'}<p class="note">Zoom in and trace the ground footprint, or trace the roof if the base is obscured. Close the outline to save.</p>{/if}
+          <label>Building name <input bind:value={name} placeholder="e.g. Harbour Board offices"/></label>
+          <div class="field-row"><label>Height (m) <input type="number" min="1" max="500" step=".5" bind:value={modelHeight} placeholder="Unknown"/></label><label>Reference <select bind:value={geometry} disabled={mode==='form'&&points.length===1}><option value="base">Ground footprint</option><option value="roof">Visible roof</option><option value="pin">Pin only</option></select></label></div>
+          <label>Notes / features <textarea rows="3" bind:value={notes} placeholder="Year, facade, type of roof, reference photos…"></textarea></label>
+          {#if currentPoint}<div class="coords"><b>{currentGrid?.label??'—'}</b><span>X {round(currentPoint[0])} · Z {round(currentPoint[1])} m</span><span>{points.length>=3?round(polygonArea(points),1)+' m² · '+points.length+' corners':'Point reference'}</span></div>{/if}
+          <div class="tools"><button class="primary" onclick={mode==='draw'?finishOutline:save} disabled={mode==='draw'&&points.length<3}>{mode==='draw'?'Finish outline':'Save reference'}</button><button onclick={cancel}>Cancel</button></div>
+        </section>
+      {:else if chosen}
+        <section class="detail">
+          <div class="detail-top"><span class="ref">{chosen.grid} · {chosen.id}</span><span class="tag" class:draft={chosen.edited}>{chosen.edited?'Draft':chosen.hasDetailedModel?'Detailed model':'Existing trace'}</span></div>
+          <h3>{chosen.name}</h3>
+          {#if chosen.sourceKey&&chosen.name!==chosen.sourceKey}<p class="note">Previously: {chosen.sourceKey}</p>{/if}
+          <div class="coords"><span>Centre X <b>{round(currentPoint[0])} m</b></span><span>Centre Z <b>{round(currentPoint[1])} m</b></span><span>Height <b>{chosen.height??'Unknown'}{chosen.height?' m':''}</b></span><span>Area <b>{chosen.pts.length===1?'Pin':Math.round(polygonArea(chosen.pts))+' m²'}</b></span><span>Original aerial px <b>{worldToPixel(...currentPoint).map(p=>round(p,1)).join(', ')}</b></span><span>Reference <b>{chosen.geometry==='roof'?'Roof':chosen.geometry==='pin'?'Pin':'Base'}</b></span></div>
+          {#if chosen.notes}<p class="note">{chosen.notes}</p>{/if}
+          {#if chosen.lean>0}<p class="note">Existing trace includes estimated roof lean correction of {chosen.lean} m.</p>{/if}
+          <div class="tools"><button class="primary" onclick={()=>edit(chosen)}>Edit details</button><button onclick={()=>edit(chosen,true)}>Redraw</button></div>
+          <div class="tools"><button onclick={()=>fit(selectedBounds,55)}>Zoom to building</button><button onclick={()=>copy(referenceText(chosen),'Building reference copied.')}>Copy reference</button>{#if chosen.edited}<button class="danger" onclick={()=>deleteDraft(chosen)}>Remove draft</button>{/if}</div>
+        </section>
+      {:else if activeCell}
+        <section class="detail"><span class="ref">GRID {activeCell.label}</span><h3>50 × 50 metre square</h3><p class="note">Select an existing outline or trace a new building inside this square. Its position is stored in exact game coordinates.</p><div class="coords"><span>X {round(activeCell.x,1)} to {round(activeCell.x+50,1)}</span><span>Z {round(activeCell.z,1)} to {round(activeCell.z+50,1)}</span></div><button onclick={()=>fit(cellBounds(activeCell),70)}>Zoom to square</button></section>
+      {:else}
+        <section class="detail"><p class="note">Click a building outline or grid square. Trace new footprints, name them, and export your survey so we can update the 3D models.</p></section>
+      {/if}
+      {#if error}<div class="error" role="alert">{error}</div>{:else if status}<div class="status" role="status">{status}</div>{/if}
+      <section class="catalogue">
+        <div class="search"><input bind:this={listSearch} bind:value={query} placeholder="Find a building or grid (e.g. K21)" aria-label="Find a building or grid" onkeydown={e=>{if(e.key==='Enter'&&parseGrid(query))gotoGrid();}}/><button onclick={gotoGrid} disabled={!parseGrid(query)}>Go</button></div>
+        <div class="filters"><button class:active={scope==='all'} onclick={()=>scope='all'}>All</button><button class:active={scope==='cell'} onclick={()=>scope='cell'} disabled={!activeCell}>{activeCell?.label??'Grid'}</button><button class:active={scope==='drafts'} onclick={()=>scope='drafts'}>My drafts ({drafts.length})</button></div>
+        <div class="result-count">{list.length} building{list.length===1?'':'s'}</div>
+        <div class="building-list">
+          {#each list as r (r.id)}
+            <button class:selected={selectedId===r.id} class="building-item" onclick={()=>select(r)}>
+              <span class="item-ref">{r.grid}<small>{r.id}</small></span><span class="item-name">{r.name}<small>{r.height?r.height+' m':'Height unknown'}{r.edited?' · Draft':''}</small></span><span class="chev">›</span>
+            </button>
+          {:else}<p class="note">No buildings in this view. Trace or pin a building to add it.</p>{/each}
+        </div>
+      </section>
+      <footer>Drafts stay on this device. Export JSON and send it in chat to have the buildings built. Aerial alignment is approximate; roof outlines may lean. The 1988 extension is an earlier reference, not proof of the 1993 layout.</footer>
+    </aside>
+  </main>
+</div>
+
+<style>
+  :global(html),:global(body){margin:0;min-height:100%;background:#0f1820;color:#e9eef2;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  *{box-sizing:border-box}
+  .survey{display:flex;flex-direction:column;height:100dvh;min-height:580px;background:#101a23;color:#e6edf4;font-size:13px}
+  header{height:72px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:10px 20px;border-bottom:1px solid #293846;background:#16222c}
+  .identity{display:flex;gap:16px;align-items:center;min-width:0}.identity h1{font-size:21px;letter-spacing:-.025em;margin:0;font-weight:700;white-space:nowrap}.identity p{margin:3px 0 0;color:#9aafba;font-size:12px}
+  .back{border:1px solid #344754;border-radius:6px;color:#dbe5ed;text-decoration:none;padding:8px 11px;white-space:nowrap;font-weight:650}
+  .actions,.tools{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.save-status{color:#a4b7c3;font-size:11px;display:flex;align-items:center;gap:6px}.save-status span{width:7px;height:7px;border-radius:50%;background:#5fceaa}.save-status span.bad{background:#ef9f58}
+  button,select,input,textarea{font:inherit;color:inherit}button,select{border:1px solid #3b4b58;background:#23333e;color:#dde8f0;border-radius:6px;padding:8px 10px;cursor:pointer;font-weight:600;white-space:nowrap}button:hover,select:hover{background:#304655}button:disabled{opacity:.4;cursor:not-allowed}
+  .primary{background:#f0a746;border-color:#f0a746;color:#1e221f;font-weight:750}.primary:hover{background:#ffbf67}.count{display:inline-flex;background:#1e221f22;border-radius:4px;padding:1px 4px;margin-left:4px;font-size:11px}.danger{color:#f4a9a7}
+  main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 350px}.map-pane{min-width:0;display:flex;flex-direction:column;min-height:0}
+  .map-toolbar{height:44px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#1b2933;padding:6px 12px;border-bottom:1px solid #32424e}.layers{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.layers label{color:#cbd7df;white-space:nowrap;display:flex;align-items:center;gap:5px;font-size:12px}.layers input{accent-color:#f1ac4d;margin:0}.early{color:#e4b77a!important}.map-toolbar select{font-size:12px;padding:5px 8px;max-width:155px}
+  .map-viewport{position:relative;flex:1;min-height:0;overflow:hidden;background:#1b333c;cursor:grab;touch-action:none}.map-viewport:active{cursor:grabbing}.map-viewport.drawing{cursor:crosshair}.map-viewport svg{display:block;width:100%;height:100%;user-select:none;touch-action:none}.map-viewport text{pointer-events:none;paint-order:stroke;stroke:#142026;stroke-width:2.1px;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+  .grid-label{fill:#e4edf4;font-family:ui-monospace,monospace;font-weight:600;opacity:.94}.building-label{fill:#b9f9ed;font-family:ui-monospace,monospace;font-weight:700}.building-label.selected-label{fill:#ffcb6e;stroke-width:3px}
+  .compass,.zoom,.map-mode,.map-footer{position:absolute;z-index:2;background:#13232eea;box-shadow:0 2px 12px #0003;border:1px solid #61737e6b;border-radius:7px;color:#fff}.compass{top:12px;right:12px;width:40px;padding:5px 0;text-align:center;display:grid;justify-items:center;gap:0}.compass span{font-size:26px;line-height:1;color:#f4b24e}.compass strong{font-size:11px}
+  .zoom{right:12px;top:77px;display:grid;overflow:hidden}.zoom button{background:none;border:none;border-radius:0;padding:8px 12px;font-size:20px;line-height:1.1}.zoom button+button{border-top:1px solid #63747d55}.zoom button.fit{font-size:12px;padding:11px}.zoom button:hover{background:#405864}
+  .map-mode{left:12px;top:12px;padding:7px 9px;display:flex;align-items:center;gap:7px;max-width:calc(100% - 73px);font-size:11px;flex-wrap:wrap}.map-mode button{font-size:11px;padding:5px 7px}.map-mode b{font-size:12px}.map-footer{left:12px;right:12px;bottom:12px;padding:7px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:#dae4eb}.scale{display:flex;align-items:center;gap:6px;white-space:nowrap}.scale i{display:block;height:6px;border:1px solid #e9edf1;border-top:0}
+  .legend{background:#1b2933;display:flex;flex-wrap:wrap;gap:13px;padding:10px 12px;color:#afbec7;font-size:11px;flex-shrink:0}.legend span{display:flex;align-items:center;gap:5px}.legend i{display:block;height:10px;width:14px;border:1px solid #5ef0db;background:#46d6c850}.legend i.orange{border-color:#ffbe58;background:#ffc16366}.legend i.track{height:0;border:0;border-top:2px dashed #fc8b43;background:none}
+  aside{min-width:0;overflow:auto;background:#16232d;border-left:1px solid #344550;padding:14px;display:flex;flex-direction:column;gap:11px}.sidebar-header{display:flex;align-items:center;justify-content:space-between;gap:5px}.sidebar-header h2{font-size:17px;margin:0}.sidebar-header span{font-size:11px;color:#849daa}
+  .tools button{flex:1;font-size:12px;padding:8px 7px}.detail{border:1px solid #344654;background:#1d2c37;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px}.detail h3{font-size:17px;line-height:1.3;margin:0;overflow-wrap:anywhere}.detail p{margin:0}.detail-top{display:flex;align-items:center;justify-content:space-between;gap:6px}.ref{font-size:11px;font-weight:750;color:#ffc573;letter-spacing:.05em;font-family:ui-monospace,monospace}.tag{font-size:10px;border-radius:4px;padding:3px 5px;background:#33544e;color:#b5e8d7;white-space:nowrap}.tag.draft{background:#5c452a;color:#ffd59b}
+  .coords{display:grid;grid-template-columns:1fr 1fr;gap:8px;color:#b2c0c9;font-size:11px}.coords span{display:block;overflow-wrap:anywhere}.coords b{display:block;color:#e7eff3;font-size:12px;font-variant-numeric:tabular-nums}.note{font-size:12px;color:#aebec9;line-height:1.5;margin:5px 0}.editing label{display:grid;gap:5px;color:#b7c8d2;font-size:11px;font-weight:600}.editing input,.editing textarea,.search input{width:100%;min-width:0;border:1px solid #455865;background:#14222c;color:#eff5f6;border-radius:5px;padding:8px;font-size:12px}.editing select{width:100%;min-width:0;font-size:11px;white-space:normal}.field-row{display:grid;grid-template-columns:1fr 1.25fr;gap:8px}.editing textarea{resize:vertical}
+  .error,.status{padding:8px 10px;border-radius:5px;font-size:12px;line-height:1.4}.error{background:#3e2729;color:#ffb2af;border:1px solid #704044}.status{background:#233b37;color:#b6ebd7;border:1px solid #426a5f}
+  .catalogue{display:flex;flex-direction:column;gap:8px;min-height:0}.search{display:flex;gap:5px}.search input{flex:1}.search button{font-size:11px;padding:5px 9px}.filters{display:flex;gap:5px}.filters button{flex:1;font-size:11px;padding:6px}.filters button.active{border-color:#e6b064;color:#ffc76e;background:#3f3529}.result-count{font-size:11px;color:#91a9b8}.building-list{display:grid;gap:4px}.building-item{width:100%;white-space:normal;display:flex;align-items:center;gap:10px;text-align:left;padding:8px;background:#20313c;border:1px solid #30434f}.building-item.selected{border-color:#f1b653;background:#40382c}.item-ref{min-width:44px;font-family:ui-monospace,monospace;color:#f0b563;text-align:left;font-size:12px;line-height:1.2}.item-ref small{display:block;color:#90a6b3;font-size:10px;margin-top:2px}.item-name{font-weight:650;font-size:12px;flex:1;overflow-wrap:anywhere;line-height:1.3}.item-name small{display:block;color:#9caeba;font-size:10px;font-weight:400;margin-top:3px}.chev{color:#8195a0;font-size:18px}.catalogue .note{padding:6px}footer{font-size:10px;color:#8fa5b2;line-height:1.5;margin-top:auto;padding-top:7px}
+  @media(max-width:950px){main{grid-template-columns:minmax(0,1fr) 310px}.save-status{display:none}.layers{gap:8px}.identity h1{font-size:18px}.identity{gap:9px}.back span{display:none}}
+  @media(max-width:700px){.survey{height:auto;min-height:100dvh}header{height:auto;flex-wrap:wrap;padding:10px 12px;gap:8px}.identity h1{font-size:18px}.actions{width:100%;justify-content:flex-end}.actions button{flex:1;padding:7px;font-size:11px}main{display:flex;flex-direction:column}.map-pane{height:60dvh;min-height:360px}.map-toolbar{height:auto;min-height:44px;flex-wrap:wrap;padding:6px 9px}.layers{gap:8px}.layers label{font-size:11px}.map-toolbar select{max-width:none}.map-mode{left:7px;top:7px}.compass{right:7px;top:7px}.zoom{right:7px;top:71px}.map-footer{left:7px;right:7px;bottom:7px;font-size:10px}.map-footer span:last-child{display:none}.legend{padding:7px;gap:6px;font-size:10px}aside{border-top:1px solid #344550;border-left:0;padding:12px}.building-list{max-height:375px;overflow:auto}}
+</style>

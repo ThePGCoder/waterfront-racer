@@ -638,6 +638,7 @@
           {#each [['race', 'Race'], ['controls', 'Controls'], ['leaderboard', 'Leaderboard'], ['credits', 'Credits']] as [id, label]}
             <button class:on={page === id} onclick={() => openPage(id)}>{label}</button>
           {/each}
+          <a class="survey-link" href="/survey">1993 map</a>
         </div>
       </nav>
       {#if page === 'race'}
@@ -1127,6 +1128,8 @@
     flex-direction: column;
     border-bottom: 3px solid var(--orange);
   }
+  .survey-link {color:#f3a34a;font-size:13px;font-weight:750;text-decoration:none;white-space:nowrap;padding:7px 10px;border:1px solid #f3a34a80;border-radius:5px;}
+  .survey-link:hover {background:#f3a34a22;}
   .topbar {
     display: flex;
     align-items: center;
