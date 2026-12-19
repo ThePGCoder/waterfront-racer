@@ -158,6 +158,7 @@ export class Game {
     const T = this.T;
     for (const m of [this.playerMesh, ...(this.aiMeshes ?? [])]) if (m) repair(m);
     this.skids?.clear();
+    this.fx?.clearTyreSmoke();
     this._dying = false;
     this.notice = null;
     this._cool = null;
@@ -182,6 +183,7 @@ export class Game {
     for (const ai of this.ais) ai.update(0.0001, false, []);
     // fuel and tyres
     const P = this.player;
+    P.damage = 0;
     P.fuel = startFuel(this.laps, T.length);
     P.tyres = [1, 1, 1, 1]; // FL FR RL RR
     P.gripMul = this.cond.grip;
@@ -515,7 +517,7 @@ export class Game {
     pm.position.set(this.player.x, 0, this.player.z);
     pm.rotation.y = this.player.h;
     pm.rotation.z = -this.player.steer * Math.min(1, Math.abs(this.player.speed) / 40) * 0.05;
-    animateWheels(pm, this.player.speed, this.player.steer, dt);
+    animateWheels(pm, this.player.speed, this.player.steer, dt, this.player);
     {
       // heavy damage: the body lurches and rocks on bent suspension
       const P = this.player;
@@ -541,10 +543,11 @@ export class Game {
         }
       }
     }
-    if (this.opts.skids) {
+    {
       const P = this.player;
-      const spinning = inp.throttle > 0.9 && Math.abs(P.speed) < 9 && racing; // launch wheelspin
-      this.skids.track('p', P.x, P.z, P.h, (P.slip > 3.2 && Math.abs(P.speed) > 6) || (inp.handbrake && Math.abs(P.speed) > 5) || spinning);
+      const sliding = this.state === 'racing' && (P.slip > 2 || P.wheelspin > 3);
+      if (this.opts.skids) this.skids.track('p', P.x, P.z, P.h, sliding, 0.035, P.burnout);
+      if (sliding) this.fx.tyreDust(dt, P, this.cond.rain);
     }
     this.ais.forEach((ai, k) => {
       const m = this.aiMeshes[k];
@@ -586,6 +589,8 @@ export class Game {
         throttle: this.player.throttle,
         boost: this.player.boost,
         slip: this.player.slip,
+        wheelspin: this.player.wheelspin,
+        burnout: this.player.burnout,
         scraping: this.player.scraping,
         hit: this.player.lastHit
       },
@@ -635,7 +640,7 @@ export class Game {
   _wear(dt, inp) {
     const P = this.player;
     const v = Math.abs(P.speed);
-    const burn = ((v * dt * FUEL_PER_LAP_GP) / 3180) * ((0.4 + 0.6 * inp.throttle) / 0.82) + 0.01 * dt;
+    const burn = ((v * dt * FUEL_PER_LAP_GP) / 3180) * ((0.4 + 0.6 * P.throttle) / 0.82) + (0.01 + P.wheelspin * 0.0015) * dt;
     P.fuel = Math.max(0, P.fuel - burn);
     const c = this.cond.wear;
     const base = 9.4e-6 * v * dt * c;
@@ -643,10 +648,12 @@ export class Game {
     const left = P.steer > 0 ? 1.3 : 0.7; // the outside tyres work harder
     const right = 2 - left;
     const front = sl * (0.5 + Math.abs(P.steer) * 2);
-    const rear = sl * (0.5 + inp.throttle * 0.8 + (inp.handbrake ? 1.5 : 0));
+    const spinWear = Math.min(P.wheelspin, 28) * 0.00045 * dt * c;
+    const rear = sl * (0.5 + P.throttle * 0.8 + (inp.handbrake ? 1.5 : 0)) + spinWear;
+    const frontSpinWear = P.spec.awd && !P.burnout ? spinWear * 0.5 : 0;
     const T = P.tyres;
-    T[0] = Math.max(0, T[0] - base - front * left);
-    T[1] = Math.max(0, T[1] - base - front * right);
+    T[0] = Math.max(0, T[0] - base - (front + frontSpinWear) * left);
+    T[1] = Math.max(0, T[1] - base - (front + frontSpinWear) * right);
     T[2] = Math.max(0, T[2] - base - rear * left);
     T[3] = Math.max(0, T[3] - base - rear * right);
     const avg = (T[0] + T[1] + T[2] + T[3]) / 4;
@@ -679,7 +686,9 @@ export class Game {
       // hold the car while the crew work
       inp.throttle = 0;
       inp.brake = 1;
-      P.vx = P.vz = 0;
+      inp.handbrake = true;
+      inp.brake = 0;
+      P.clearMotion();
       S.t += dt;
       if (S.t >= S.total) {
         P.fuel = Math.max(P.fuel, S.fuelTo);
@@ -698,7 +707,7 @@ export class Game {
       return;
     }
     if (!inBox) this._pitDone = false;
-    if (inBox && !this._pitDone && Math.abs(P.speed) < 1.5 && this.state === 'racing') {
+    if (inBox && !this._pitDone && Math.abs(P.speed) < 1.5 && inp.throttle < 0.55 && this.state === 'racing') {
       const lapsLeft = Math.max(1, this.laps - this.lapsDone.player);
       const want = Math.min(TANK, ((FUEL_PER_LAP_GP * L) / 3180) * lapsLeft * 1.15 + 3);
       const fuelTime = Math.max(0, want - P.fuel) / 9; // 9% a second through the rig
@@ -951,6 +960,7 @@ export class Game {
     for (const c of this.T.corners) if (c.sample <= P.idx) corner = c.name;
     this.onHud?.({
       speed: Math.round(Math.abs(P.speed) * 3.6),
+      traction: this.state !== 'racing' ? null : P.burnout ? 'BURNOUT' : P.slip > 3 && P.drift > 0.35 ? 'SLIDING' : P.wheelspin > 4 ? 'WHEELSPIN' : null,
       damage: P.damage ?? 0,
       gear: this.audio?.gear ?? 1,
       rpm: Math.round(this.audio?.rpm ?? 0),

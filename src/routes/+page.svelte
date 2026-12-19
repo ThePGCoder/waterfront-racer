@@ -472,6 +472,7 @@
     {/if}
     <div class="speed">{hud.speed}<span>km/h</span></div>
     <div class="carname">{hud.car}</div>
+    {#if hud.traction}<div class="traction">{hud.traction}</div>{/if}
     {#if settings.fps}<div class="fps" class:slow={hud.fps < 30}>{hud.fps} fps</div>{/if}
   </div>
 
@@ -744,7 +745,9 @@
               <dt><kbd>W</kbd> <kbd>↑</kbd></dt><dd>Throttle</dd>
               <dt><kbd>S</kbd> <kbd>↓</kbd></dt><dd>Brake / reverse</dd>
               <dt><kbd>A</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Steer</dd>
-              <dt><kbd>Space</kbd></dt><dd>Handbrake</dd>
+              <dt><kbd>Space</kbd></dt><dd>Handbrake / initiate a slide</dd>
+              <dt><kbd>W</kbd> + <kbd>S</kbd></dt><dd>Stationary burnout (hold both when stopped)</dd>
+              <dt><kbd>W</kbd> + <kbd>Space</kbd> + steer</dt><dd>Rolling burnout / donut</dd>
               <dt><kbd>C</kbd></dt><dd>Change camera</dd>
               <dt><kbd>R</kbd></dt><dd>Put the car back on track</dd>
               <dt><kbd>M</kbd></dt><dd>Mute</dd>
@@ -774,6 +777,8 @@
             <dl>
               <dt>◀ ▶</dt><dd>Steer (bottom left)</dd>
               <dt>GAS · BRAKE · HB</dt><dd>Bottom right (hold BRAKE when stopped to reverse)</dd>
+              <dt>GAS + BRAKE</dt><dd>Burnout when stopped</dd>
+              <dt>GAS + HB + steer</dt><dd>Rolling burnout / donut</dd>
               <dt>CAM · RESET</dt><dd>Left side</dd>
               <dt>Drag · pinch</dt><dd>Look around · zoom in and out</dd>
               <dt>❚❚</dt><dd>Pause</dd>
@@ -784,6 +789,7 @@
             <dl>
               <dt>Left stick</dt><dd>Steer</dd>
               <dt>RT · LT · A</dt><dd>Throttle · brake · handbrake</dd>
+              <dt>RT + LT</dt><dd>Burnout when stopped</dd>
             </dl>
           </div>
           <div class="ctl">
@@ -1001,6 +1007,13 @@
   .carname {
     font-size: 13px;
     opacity: 0.8;
+  }
+  .traction {
+    color: #ffd200;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.09em;
+    margin-top: 4px;
   }
   .map {
     position: fixed;

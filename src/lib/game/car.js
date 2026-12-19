@@ -38,7 +38,8 @@ export const MODELS = {
     lock: 0.66,
     brake: 25,
     turbo: 0,
-    oversteer: 0.25,
+    oversteer: 0.65,
+    wheelspin: 0.85,
     sound: 'm3'
   },
   skyline: {
@@ -67,7 +68,9 @@ export const MODELS = {
     lock: 0.56,
     brake: 24,
     turbo: 0.35,
-    oversteer: 0,
+    oversteer: 0.25,
+    wheelspin: 0.5,
+    awd: true,
     sound: 'skyline'
   },
   sierra: {
@@ -97,6 +100,7 @@ export const MODELS = {
     brake: 23,
     turbo: 0.7,
     oversteer: 1,
+    wheelspin: 1.15,
     sound: 'sierra'
   }
 };
@@ -697,9 +701,14 @@ export function makeCarMesh(liveryOrId) {
   return car;
 }
 
-export function animateWheels(mesh, speed, steer, dt) {
+export function animateWheels(mesh, speed, steer, dt, player = null) {
   for (const w of mesh.userData.wheels) {
-    w.wheel.rotation.x += (speed / (w.radius || 0.32)) * dt;
+    const driven = !w.front || (player?.spec.awd && !player.burnout);
+    const contactSpeed = !player ? speed
+      : !w.front && player.rearLocked ? 0
+      : player.burnout && w.front ? 0
+      : speed + (driven ? player.wheelspin : 0);
+    w.wheel.rotation.x += (contactSpeed / (w.radius || 0.32)) * dt;
     if (w.front) w.pivot.rotation.y = -steer;
   }
 }
@@ -722,6 +731,11 @@ export class PlayerCar {
     this.speed = 0;
     this.boost = 0;
     this.slip = 0;
+    this.wheelspin = 0; // extra driven-wheel surface speed (m/s)
+    this.drift = 0; // rear grip loss, 0..1
+    this.yawRate = 0;
+    this.burnout = false;
+    this.rearLocked = false;
     this.lastHit = 0;
     this.throttle = 0;
   }
@@ -730,8 +744,7 @@ export class PlayerCar {
     this.x = x;
     this.z = z;
     this.h = h;
-    this.vx = this.vz = 0;
-    this.steer = 0;
+    this.clearMotion();
     this.idx = this.T.nearestGlobal(x, z);
   }
 
@@ -741,7 +754,14 @@ export class PlayerCar {
     this.x = p.x;
     this.z = p.z;
     this.h = Math.atan2(t.x, t.z);
-    this.vx = this.vz = 0;
+    this.clearMotion();
+  }
+
+  clearMotion() {
+    this.vx = this.vz = this.speed = this.steer = this.slip = this.wheelspin = this.drift = this.yawRate = 0;
+    this.boost = this.throttle = this.lastHit = 0;
+    this.burnout = this.rearLocked = this.scraping = false;
+    this.impact = null;
   }
 
   update(dt, input) {
@@ -750,52 +770,81 @@ export class PlayerCar {
     const fz = Math.cos(this.h);
     let vf = this.vx * fx + this.vz * fz;
     let vl = this.vx * -fz + this.vz * fx;
-    this.throttle = input.throttle;
+    const speed = Math.hypot(vf, vl);
+    const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+    const ease = (a, b, rate) => a + (b - a) * (1 - Math.exp(-rate * dt));
+    const g = this.gripMul ?? 1; // weather and tyre wear
 
-    const lock = sp.lock / (1 + Math.abs(vf) / 22);
-    this.steer += (input.steer * lock - this.steer) * Math.min(1, dt * 10);
-
-    // turbo boost builds with lag
-    if (sp.turbo > 0) {
-      const target = input.throttle > 0 ? 1 : 0;
-      const rate = target > this.boost ? 1 / sp.turbo : 6;
-      this.boost += (target - this.boost) * Math.min(1, dt * rate);
-    } else this.boost = input.throttle;
-    const power = sp.turbo > 0 ? 0.4 + 0.6 * this.boost : 1;
-
-    // crash damage costs power, slowly at first then steeply; at 100% the engine is dead
+    // Disabled engines cannot make power or continue smoking the rear tyres.
     const dmg = Math.min(1, this.damage ?? 0);
     const health = dmg >= 0.999 ? 0 : 1 - 0.85 * dmg ** 1.6;
-    if (dmg >= 0.999) input = { ...input, throttle: 0 };
-    const g = this.gripMul ?? 1; // track conditions × tyre wear
-    if (this.fuel !== undefined && this.fuel <= 0) input = { ...input, throttle: 0 }; // out of fuel: coasting
-    if (input.throttle > 0) vf += sp.accel * power * health * input.throttle * (1 - Math.max(0, vf) / sp.vmax) * dt;
-    if (input.brake > 0) {
-      if (vf > 0.5) vf -= sp.brake * input.brake * dt;
-      else vf = Math.max(-12, vf - 7 * input.brake * dt);
+    const throttle = health && (this.fuel === undefined || this.fuel > 0) ? input.throttle : 0;
+    this.throttle = throttle;
+    const lock = sp.lock / (1 + Math.abs(vf) / 22);
+    this.steer = ease(this.steer, input.steer * lock, 12);
+    this.boost = sp.turbo > 0 ? ease(this.boost, throttle > 0 ? 1 : 0, throttle > 0 ? 1 / sp.turbo : 6) : throttle;
+    const power = (sp.turbo > 0 ? 0.4 + 0.6 * this.boost : 1) * health;
+
+    // Both pedals at low speed: hold the front brakes and spin the driven axle.
+    // Brake alone still reverses. Releasing the brake launches the car.
+    this.burnout = throttle > 0.55 && input.brake > 0.5 && speed < (this.burnout ? 5 : 3.5);
+    this.rearLocked = !!input.handbrake && throttle < 0.35 && speed > 1;
+    const launch = throttle * power * sp.wheelspin * clamp(1 - speed / 17, 0, 1) / g;
+    const rollingSpin = input.handbrake && throttle > 0.45 && vf >= -0.5 ? throttle * power * clamp(1 - speed / 28, 0, 1) : 0;
+    const spinTarget = this.burnout ? 26 * sp.wheelspin * power * throttle : Math.max(14 * launch, 20 * rollingSpin);
+    this.wheelspin = ease(this.wheelspin, spinTarget, spinTarget > this.wheelspin ? 9 : 13);
+    if (!throttle || this.rearLocked) this.wheelspin = 0;
+
+    if (this.burnout) {
+      vf = ease(vf, 0, 15);
+      vl = ease(vl, 0, 15);
+    } else {
+      if (throttle > 0) vf += sp.accel * power * throttle * (1 - Math.max(0, vf) / sp.vmax) * (1 - Math.min(0.25, this.wheelspin / 80)) * dt;
+      if (input.brake > 0) {
+        if (vf > 0.5 || throttle > 0) vf = Math.max(0, vf - sp.brake * input.brake * dt);
+        else vf = Math.max(-12, vf - 7 * input.brake * dt);
+      }
+      vf -= vf * Math.abs(vf) * DRAG * dt;
+      if (throttle === 0 && input.brake === 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 1.6 * dt);
+      if (input.handbrake) vf -= Math.sign(vf) * Math.min(Math.abs(vf), (rollingSpin > 0 ? 3.0 : 8.5) * dt);
     }
-    // aerodynamic drag (≈ ½ρCdA/m for a Group A saloon, with a little rolling resistance folded in).
-    // Was 0.00045·60 per second — 60× too much, which capped every car at ~70 km/h (2nd gear).
-    vf -= vf * Math.abs(vf) * DRAG * dt;
-    if (input.throttle === 0 && input.brake === 0) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 1.6 * dt);
 
-    let yaw = (vf / 2.6) * Math.tan(this.steer);
-    // RWD power oversteer: throttle mid-corner adds a bit of rotation
-    const powerSlide = sp.oversteer * input.throttle * this.boost * Math.min(1, Math.abs(vf) / 30) * Math.abs(this.steer) * 2.2;
-    yaw *= 1 + powerSlide;
-    const latLimit = ((input.handbrake ? sp.maxLat * 1.4 : sp.maxLat) * g * (1 + powerSlide * 0.6)) / Math.max(1, Math.abs(vf));
-    yaw = Math.max(-latLimit, Math.min(latLimit, yaw));
-    this.h -= yaw * dt;
+    // Grip falls progressively as the rear tyres saturate. RWD cars break loose
+    // under power, AWD is more planted; the handbrake deliberately releases grip.
+    const steerDemand = Math.abs(vf * vf * Math.tan(this.steer) / 2.6) / (sp.maxLat * g);
+    const powerSlide = sp.oversteer * throttle * power * clamp((speed - 5) / 12, 0, 1);
+    const turnSlide = clamp((steerDemand - (0.9 - 0.48 * powerSlide)) / 0.8, 0, 1);
+    const countersteering = input.steer * this.yawRate < -0.12;
+    const driftTarget = this.burnout ? 0 : Math.max(
+      input.handbrake && speed > 2 ? 1 : 0,
+      turnSlide * (0.25 + 0.75 * powerSlide),
+      throttle > 0.4 && !countersteering ? clamp(Math.abs(vl) / 5, 0, 1) * powerSlide : 0
+    );
+    this.drift = ease(this.drift, driftTarget, driftTarget > this.drift ? 8 : countersteering || throttle < 0.15 ? 6 : 3.2);
+    let yaw = (vf / 2.6) * Math.tan(this.steer) * (1 + this.drift * (0.75 + powerSlide * 0.5));
+    const yawLimit = Math.min(1.9, sp.maxLat * g * (1 + this.drift * 0.7) / Math.max(1, Math.abs(vf)));
+    yaw = clamp(yaw, -yawLimit, yawLimit);
+    if (this.burnout) yaw = 0;
+    this.yawRate = ease(this.yawRate, yaw, countersteering ? 13 : 9);
+    const turn = this.yawRate * dt;
+    this.h -= turn;
 
-    const grip = input.handbrake ? 1.8 : sp.grip * g * (1 - Math.min(0.6, powerSlide * 0.5));
+    // Keep the momentum pointing where the car was actually travelling, not
+    // where its nose just turned. Resolve it into the new heading before
+    // applying lateral tyre grip; a sliding car now moves sideways.
+    const c = Math.cos(turn), sn = Math.sin(turn);
+    const nextVf = vf * c + vl * sn;
+    vl = vl * c - vf * sn;
+    vf = nextVf;
+    const grip = Math.max(0.85, sp.grip * g * (1 - 0.83 * this.drift));
     vl *= Math.exp(-grip * dt);
-    if (input.handbrake) vf -= Math.sign(vf) * Math.min(Math.abs(vf), 6 * dt);
+    if (this.burnout && Math.abs(vf) < 0.02 && Math.abs(vl) < 0.02) vf = vl = 0;
+    this.slip = Math.abs(vl) + (this.rearLocked ? Math.min(7, speed * 0.4) : input.brake > 0.7 && speed > 20 ? 1.5 : 0);
 
     const nfx = Math.sin(this.h);
     const nfz = Math.cos(this.h);
     this.vx = nfx * vf - nfz * vl;
     this.vz = nfz * vf + nfx * vl;
-    this.slip = Math.abs(vl) + (input.brake > 0 && vf > 20 ? 1.5 : 0);
 
     this.x += this.vx * dt;
     this.z += this.vz * dt;
