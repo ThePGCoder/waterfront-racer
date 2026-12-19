@@ -4,9 +4,8 @@
 // heritage styles (Bond Store mansard, banded brick) fitted to their footprints.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BUILDINGS } from './geodata.js';
 import { bandedBrickBuilding } from './heritage.js';
-import { createLandmark, LANDMARK_KINDS, EXTRA_LANDMARKS, REPLACED_TRACES, resetLandmarkMaterials } from './waterfrontLandmarks.js';
+import { createLandmark, LANDMARK_KINDS, activeBuildings, resetLandmarkMaterials } from './waterfrontLandmarks.js';
 
 const BAY_W = 6;
 const BAY_H = 3.6;
@@ -329,8 +328,7 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p, y
   };
 
   resetLandmarkMaterials();
-  for (let b of [...BUILDINGS, ...EXTRA_LANDMARKS]) {
-    if (REPLACED_TRACES.has(b.name)) continue;
+  for (let b of activeBuildings(year)) {
     const kind = LANDMARK_KINDS[b.name];
     if (b.until && year > b.until) continue;
     if (b.from && year < b.from) continue;

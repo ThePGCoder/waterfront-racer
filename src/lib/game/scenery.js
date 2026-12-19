@@ -3,11 +3,12 @@
 // 1990s waterfront landmarks, trees, hills, start gantry.
 import * as THREE from 'three';
 import { TRACK_WIDTH as W, SAMPLES, J, C, LANE, onLand, pointInPoly } from './track.js';
-import { AERIAL, AERIAL_BOUNDS, WATER, BUILDINGS, AERIAL88, COVER88 } from './geodata.js';
+import { AERIAL, AERIAL_BOUNDS, WATER, AERIAL88, COVER88 } from './geodata.js';
 import { TERRAIN_EXTENT, TERRAIN_FAR } from './terrain.js';
 import { makeBuildingClearance } from './buildingClearance.js';
 import { buildTracedCity } from './citybuild.js';
-import { EXTRA_LANDMARKS, REPLACED_TRACES, makeWharfGate, makeWharfCrane } from './waterfrontLandmarks.js';
+import { activeBuildings, makeWharfGate, makeWharfCrane } from './waterfrontLandmarks.js';
+import { freightContainer, forklift, flatbedTruck, telegraphPole, streetSign, yachtFleet, tePapaWorksite } from './chaffersScenery.js';
 import { buildCrowd } from './crowd.js';
 import { chooseRoadCar, carFootprint, addParkedCars } from './periodTraffic.js';
 import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, pohutukawaGeometry, cabbageTreeGeometry, makeSky } from './nature.js';
@@ -750,8 +751,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
 
     // Cast-iron gates and dockside cranes: original period-style models placed
     // outside the racing corridor. Exact equipment positions varied by year.
-    const footprints = [...BUILDINGS.filter(b => !REPLACED_TRACES.has(b.name)), ...EXTRA_LANDMARKS]
-      .filter(b => (!b.from || year >= b.from) && (!b.until || year <= b.until));
+    const footprints = activeBuildings(year);
     const occupied = (x,z) => footprints.some(b => b.pts ? pointInPoly(x,z,b.pts) : Math.hypot(x-b.oct[0],z-b.oct[1]) < b.oct[2]);
     const wharfProp = (factory, x, z, ry, radius) => {
       // Keep the whole prop's base on dry ground outside the barriers and buildings.
@@ -767,6 +767,60 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
     }
     for(const [x,z,ry] of [[22,-399,0],[15,-276,0],[66,-519,0],[141,-810,-.4],[257,119,-.8],[571,226,-.55]]) {
       wharfProp(makeWharfCrane,x,z,ry,2.6);
+    }
+
+    // Working docks: dock equipment is deliberately outside the racing corridor.
+    const propPositions=[];
+    const placeDock=(factory,x,z,ry,r)=>{
+      if(propPositions.some(p=>Math.hypot(p.x-x,p.z-z)<p.r+r+1))return false;
+      for(const dx of [-r,0,r])for(const dz of [-r,0,r]){
+        if(!onLand(x+dx,z+dz)||occupied(x+dx,z+dz)||T.distTo(x+dx,z+dz)<W/2+3)return false;
+      }
+      const o=factory();o.position.set(x,groundY(x,z),z);o.rotation.y=ry;scene.add(o);
+      const a={x,z,r:r+.6,special:true};avoid.push(a);propPositions.push(a);return true;
+    };
+    const dockCandidates=[];
+    for(let z=304;z<=432;z+=8)for(let x=386;x<=616;x+=9)dockCandidates.push([x,z]);
+    // Sort nearest the real Chaffers warehouse/depot, not by random world coordinates.
+    dockCandidates.sort((a,b)=>Math.hypot(a[0]-532,a[1]-359)-Math.hypot(b[0]-532,b[1]-359));
+    let containers=0,trucks=0,lifts=0;
+    for(const [x,z] of dockCandidates){
+      if(containers<12&&placeDock(()=>freightContainer(['red','blue','green','cream'][containers%4]),x,z,.12,3.4))containers++;
+      else if(trucks<5&&placeDock(flatbedTruck,x,z,.14,3.8))trucks++;
+      else if(lifts<4&&placeDock(forklift,x,z,.6,1.8))lifts++;
+      if(containers>=12&&trucks>=5&&lifts>=4)break;
+    }
+    for(const [x,z,sign] of [[445,310,'HERD ST'],[526,316,'CHAFFERS ST'],[387,338,'CABLE ST'],[588,310,'CLYDE QUAY']]){
+      if(!placeDock(()=>streetSign(sign),x,z,.2,1.1)){
+        for(const dx of [-8,8,-16,16])if(placeDock(()=>streetSign(sign),x+dx,z,.2,1.1))break;
+      }
+    }
+    for(const [x,z] of [[440,324],[464,334],[520,350],[546,388],[579,399],[601,385],[631,372]])placeDock(telegraphPole,x,z,.2,1.1);
+
+    // Moored yachts in Clyde Quay Boat Harbour, following the 1988 aerial rows.
+    const boats=[];
+    for(const z of [289,321,344])for(let x=660;x<=892;x+=16){
+      if([[0,0],[-2,0],[2,0],[0,5],[0,-5]].some(([dx,dz])=>onLand(x+dx,z+dz)))continue;
+      boats.push({x,z,yaw:.1+(boats.length%4)*.14});
+    }
+
+    if(boats.length)scene.add(yachtFleet(boats));
+
+    // Te Papa's construction changes with the selected race year.
+    if(Y.tePapa){
+      const [x0,z0]=PX(860,2200),[x1,z1]=PX(1130,2645);
+      const cx=(x0+x1)/2,cz=(z0+z1)/2,sx=Math.abs(x1-x0),sz=Math.abs(z1-z0);
+      const safe=(x,z,w,d)=>{
+        for(const dx of [-w/2,0,w/2])for(const dz of [-d/2,0,d/2]){
+          const px=cx+x+dx,pz=cz+z+dz;
+          if(!onLand(px,pz)||occupied(px,pz)||T.distTo(px,pz)<W/2+3)return false;
+        }
+        return true;
+      };
+      const g=tePapaWorksite(year,sx,sz,safe);g.position.set(cx,0,cz);scene.add(g);
+      // Prevent parking and crowds from covering the worksite.
+      footprints.push({pts:[[x0,z0],[x1,z0],[x1,z1],[x0,z1]]});
+      avoid.push({x:cx,z:cz,r:Math.hypot(sx,sz)/2,special:true});
     }
 
     // Harbour House: the green-and-gold shield on the roof, facing the harbour and the circuit
@@ -938,7 +992,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
       });
       const padMat = new THREE.MeshStandardMaterial({ map: bayTex, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
       const inBuilding = (x, z) =>
-        footprints.some((b) => (!b.until || year <= b.until) && (b.pts ? pointInPoly(x, z, b.pts) : Math.hypot(x - b.oct[0], z - b.oct[1]) < b.oct[2] + 1));
+        footprints.some((b) => (!b.until || year <= b.until) && (b.pts ? pointInPoly(x, z, b.pts) : Math.hypot(x - b.oct[0], z - b.oct[1]) < b.oct[2] + 1)) || propPositions.some(p=>Math.hypot(x-p.x,z-p.z)<p.r);
       const parked = [];
       for (const cp of CARPARKS) {
         if (cp.until && year > cp.until) continue;
@@ -1012,30 +1066,6 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
     roof.rotation.set(0, -ang, Math.PI / 2);
     roof.scale.set(1, 1, 0.35);
     avoid.push({ x: cx, z: cz, r: 70, special: true });
-  }
-
-  // Te Papa — under construction 1993–98 on the old Taranaki St wharf
-  if (Y.tePapa) {
-    const [x0, z0] = PX(860, 2200);
-    const [x1, z1] = PX(1130, 2645);
-    const cx = (x0 + x1) / 2;
-    const cz = (z0 + z1) / 2;
-    const sx = Math.abs(x1 - x0);
-    const sz = Math.abs(z1 - z0);
-    const conc = lmMat('#b8b4aa');
-    for (let fl = 0; fl < 4; fl++) addMesh(new THREE.BoxGeometry(sx * (0.9 - fl * 0.15), 0.6, sz * (0.85 - fl * 0.12)), conc, cx, 5 + fl * 5.5, cz);
-    const colG = new THREE.BoxGeometry(0.8, 22, 0.8);
-    for (let a = -0.4; a <= 0.4; a += 0.1)
-      for (let b = -0.35; b <= 0.35; b += 0.175) if (rand() > 0.15) addMesh(colG, conc, cx + a * sx, 11, cz + b * sz);
-    const crane = (x, z, ry) => {
-      const yel = lmMat('#e0b31b', 0.6, 0.4);
-      addMesh(new THREE.BoxGeometry(2.2, 52, 2.2), yel, x, 26, z);
-      addMesh(new THREE.BoxGeometry(60, 1.6, 1.6), yel, x + 14 * Math.cos(ry), 52, z - 14 * Math.sin(ry), ry);
-      addMesh(new THREE.BoxGeometry(5, 4, 4), lmMat('#ececec'), x, 49, z, ry);
-    };
-    crane(cx - sx * 0.25, cz - sz * 0.2, 0.4);
-    crane(cx + sx * 0.25, cz + sz * 0.25, 2.4);
-    avoid.push({ x: cx, z: cz, r: Math.max(sx, sz) / 2 + 10, special: true });
   }
 
   // (the Overseas Passenger Terminal is now traced from the 1988 photo, in geodata BUILDINGS)

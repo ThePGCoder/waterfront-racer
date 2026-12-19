@@ -5,15 +5,14 @@
 // clothes/skin/hair and subtle movement. Returns { time } for frame updates.
 import * as THREE from 'three';
 import { TRACK_WIDTH as W, pointInPoly } from './track.js';
-import { BUILDINGS } from './geodata.js';
-import { EXTRA_LANDMARKS, REPLACED_TRACES } from './waterfrontLandmarks.js';
+import { activeBuildings } from './waterfrontLandmarks.js';
 import { addSpectators } from './spectators.js';
 
 const MAX = 6500;
 
 export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] }) {
   const spots = []; // [x, y, z, yaw, seated?]
-  const footprints=[...BUILDINGS.filter(b=>!REPLACED_TRACES.has(b.name)),...EXTRA_LANDMARKS];
+  const footprints=activeBuildings(year);
   const inBuilding = (x, z) =>
     footprints.some((b) => (!b.from || year >= b.from) && (!b.until || year <= b.until) && (b.pts ? pointInPoly(x, z, b.pts) : Math.hypot(x - b.oct[0], z - b.oct[1]) < b.oct[2] + 1.5)) ||
     avoid.some((a) => a.special && Math.hypot(a.x - x, a.z - z) < a.r);

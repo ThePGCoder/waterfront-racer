@@ -2,7 +2,7 @@
 // Dimensions are metres; +Z is the front. No geometry or textures from another game.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { GEO } from './geodata.js';
+import { GEO, BUILDINGS } from './geodata.js';
 
 export const LANDMARK_KINDS = {
   'Harbour Board Bond Store': 'bond', 'Queens Wharf retail shed': 'shed7',
@@ -11,7 +11,26 @@ export const LANDMARK_KINDS = {
   'Overseas Passenger Terminal': 'terminal', 'AMP Building': 'amp',
   'Railway Station': 'station', 'NZ Post House': 'post', 'Shed 21': 'shed21',
   'Hotel Waterloo': 'hotel', 'Wellington Free Ambulance': 'ambulance',
-  'Odlins Building': 'odlins', 'Shed 22': 'shed22'
+  'Odlins Building': 'odlins', 'Shed 22': 'shed22',
+  'Herd St Post & Telegraph building':'herd',
+  'Taranaki St wharf shed':'shed26',
+  'Chaffers St warehouses (red roofs)':'stables',
+  'Chaffers St warehouse (west)':'workshop',
+  'Chaffers St depot sheds':'depot',
+  'Chaffers St workshop':'workshop',
+  'Waterfront shed (Herd St)':'depot',
+  'Waterfront store (Herd St)':'workshop',
+  'Clyde Quay wharf shed':'depot',
+  'Museum Hotel (original site)':'museumHotel',
+  'Museum Hotel (relocated)':'museumHotel',
+  'Freyberg Pool':'freyberg',
+  'Clyde Quay boatsheds west':'boatsheds',
+  'Clyde Quay boatsheds east':'boatsheds',
+  'Royal Port Nicholson Yacht Club':'yachtclub',
+  "St Gerard's Church and Monastery":'gerard',
+  'Embassy Theatre':'embassy',
+  'Oriental Parade villas west':'villas',
+  'Oriental Parade villas east':'villas'
 };
 
 // Positions not in the original trace. Geographic control points are approximate;
@@ -37,10 +56,37 @@ export const EXTRA_LANDMARKS = [
   extra('Hotel Waterloo', 47, -948, 39, 27, 0.62, 25, 1937),
   extra('Wellington Free Ambulance', 24, 142, 24, 37, 0.60, 12, 1933),
   extra('Odlins Building', 51, 160, 34, 38, 0.60, 14, 1907),
-  extra('Shed 22', 85, 190, 33, 31, 0.60, 12, 1907)
+  extra('Shed 22', 85, 190, 33, 31, 0.60, 12, 1907),
+  // Control points from the 1988 photograph. The hotel footprints are
+  // approximations of the four-storey building before and after its 1993 move.
+  {...extra('Museum Hotel (original site)',246,270,51,26,.12,15,1986),until:1992},
+  extra('Museum Hotel (relocated)',307,369,49,24,.16,15,1993),
+  extra('Freyberg Pool',947,322,54,26,1.12,12,1963),
+  extra('Clyde Quay boatsheds west',719,377,96,12,0,5.5,1905),
+  extra('Clyde Quay boatsheds east',845,377,82,12,-.04,5.5,1922),
+  extra('Royal Port Nicholson Yacht Club',782,380,28,15,0,10,1957),
+  extra("St Gerard's Church and Monastery",997,421,65,33,-.30,24,1932),
+  extra('Embassy Theatre',461,616,38,53,.55,19,1924),
+  extra('Oriental Parade villas west',727,422,70,21,-.09,9,1900),
+  extra('Oriental Parade villas east',864,414,59,20,-.18,9,1900)
 ];
 // The anonymous warehouse/cinema trace overlaps the three known Cable St buildings.
-export const REPLACED_TRACES = new Set(['Cable St warehouse N','Cable St cinema']);
+export const REPLACED_TRACES = new Set(['Cable St warehouse N','Cable St cinema','Cable St tower']);
+const ERA_OVERRIDES = {
+  // 1989 photographs document the former milk stables; their precise
+  // demolition date is uncertain. Show the old building through 1990.
+  'Chaffers St warehouses (red roofs)':{until:1990},
+  'Cable St skylit shed':{until:1992},
+};
+// Use the same active footprints for architecture, parked cars and crowds.
+export const activeBuildings = year => [
+  ...BUILDINGS.filter(b=>!REPLACED_TRACES.has(b.name)).map(b=>({...b,...ERA_OVERRIDES[b.name]})),
+  ...EXTRA_LANDMARKS,
+  // Retain the south portion of the large industrial block, behind the
+  // relocated hotel; the circuit's schematic Cable St alignment differs
+  // slightly from the modern survey so the hotel is fitted south of it.
+  {name:'Cable St skylit shed (remaining block)',pts:[[272.43,389],[370.49,389],[370.49,427.2],[272.43,427.2]],h:10,style:'warehouse',from:1993}
+].filter(b=>(!b.from||year>=b.from)&&(!b.until||year<=b.until));
 
 const PALETTE = {
   brick: ['#864a3c','brick'], rust: ['#9e6250','brick'], buff: ['#c2aa88','stone'],
@@ -49,7 +95,9 @@ const PALETTE = {
   slate: ['#4e5759','roof'], green: ['#526b64','roof'], redroof: ['#8b4f3f','roof'],
   roof: ['#777c7a','roof'], bronze: ['#445450','plain'], iron: ['#283333','plain'],
   glazed: ['#354650','glass'], litglass: ['#70818a','glass'], timber: ['#746950','wood'],
-  yellow: ['#c49743','plain'], black: ['#222729','plain']
+  yellow: ['#c49743','plain'], black: ['#222729','plain'],
+  blue: ['#52758a','plain'], red: ['#994638','plain'], ivory: ['#f1e9ce','stone'],
+  dirt: ['#8a7760','stone'], palegreen: ['#aab4a0','wood']
 };
 let materials;
 export function resetLandmarkMaterials(){ materials=undefined; }
@@ -93,7 +141,7 @@ function mats(){
 }
 // Build each surface class as a single merged mesh. Textures use real-world
 // tiling on boxes; no hundreds of separate draw calls for repetitive windows.
-function kit(name){
+export function kit(name){
   const items=new Map(), g=new THREE.Group(), m=mats();
   function add(geo, mat, x=0,y=0,z=0,ry=0,rx=0,rz=0){
     const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(rx,ry,rz,'YXZ'));
@@ -324,6 +372,182 @@ export function createLandmark(kind, {len:L,dep:D,h:H}){
       line('white',top*.52,.5);
     });
     label('OVERSEAS PASSENGER TERMINAL',H-.72,Math.min(26,L*.6));
+  } else if(kind==='herd'){
+    // Interwar Moderne / Art Deco: chamfered western corner, stepped wings,
+    // stacked horizontal glazing, concrete piers and a recessed sixth floor.
+    const top=H*.89,r=Math.min(D*.24,7), left=-L/2+r, front=D/2-r;
+    const corner=(mat,y,height,rr=r)=>add(new THREE.CylinderGeometry(rr,rr,height,20,1,false,Math.PI*1.5,Math.PI/2),mat,left,y,front);
+    const slab=(mat,y,height)=>{
+      box(mat,r/2,y,0,L-r,height,D);
+      box(mat,-L/2+r/2,y,-r/2,r,height,D-r);
+      corner(mat,y,height,r);
+    };
+    slab('cream',top/2,top);slab('granite',.6,1.2);
+    for(let f=0;f<6;f++){
+      const y=2.6+f*(top-3.3)/6;
+      slab('white',y+1.15,.32);
+      // Curved window ribbon follows the actual rounded corner.
+      for(let a=0;a<8;a++){
+        const t=(a+.5)*Math.PI/16, xx=left-r*Math.cos(t), zz=front+r*Math.sin(t);
+        box('glazed',xx,y,zz,r*.18,1.65,.12,-Math.PI/2+t);
+      }
+      for(let x=left+1.7;x<L/2-1;x+=3.4){
+        box('glazed',x,y,D/2+.07,2.63,1.67,.14);
+        box('stone',x,y,D/2+.17,.09,1.67,.12);
+      }
+      for(let x=-L/2+1.8;x<L/2-1;x+=3.4)box('glazed',x,y,-D/2-.07,2.65,1.67,.14);
+      for(let z=-D/2+1.7;z<front;z+=3.4)box('glazed',-L/2-.07,y,z,2.65,1.67,.14,Math.PI/2);
+      for(let z=-D/2+1.7;z<D/2-1;z+=3.4)box('glazed',L/2+.07,y,z,2.65,1.67,.14,Math.PI/2);
+    }
+    slab('cream',top,.8);
+    mass('white',H-top,L*.63,D*.70,L*.12,-D*.06,top);
+    B('stone',H,L*.63,D*.70,.35,L*.12,-D*.06);
+    face(0,({at})=>{at('granite',L*.15,1.6,4.5,3.2,.25);at('iron',L*.15,1.6,3.8,3,.12,.25);});
+    label('POST & TELEGRAPH',top-.63,Math.min(17,L*.4));
+  } else if(['shed26','stables','depot','workshop'].includes(kind)){
+    const e=H*(kind==='shed26'?.77:.73),rise=H-e;
+    const wall=kind==='stables'?'rust':kind==='shed26'?'concrete':kind==='depot'?'buff':'brick';
+    mass(wall,e);B('granite',.32,L,D,.64);
+    roof(e,rise,kind==='stables'?'redroof':kind==='workshop'?'rust':'roof');
+    all(({at,line,bays,window,side,width})=>{
+      line('stone',e-.2,.37);
+      bays(Math.max(2,Math.round(width/(kind==='shed26'?7:4.6))),(x,w,i)=>{
+        at(kind==='stables'?'brick':'concrete',x-w/2,e*.50,.35,e,.26);
+        if(side%2===0){
+          const dh=e*.70,dw=Math.min(w*.64,4.6);
+          at('dark',x,dh/2,dw+.16,dh,.15);
+          at(kind==='stables'?'timber':'roof',x,dh*.49,dw,dh*.92,.10,.18);
+          if(kind==='shed26'||kind==='depot')for(let y=.3;y<dh;y+=.34)at('dark',x,y,dw,.035,.06,.28);
+          else at('iron',x,dh*.49,.08,dh*.92,.06,.30);
+          window(x,e*.78,Math.min(w*.49,2.5),e*.13,false,'stone');
+        } else window(x,e*.38,Math.min(w*.55,2.4),e*.43,kind==='stables','cream');
+      });
+    });
+    if(kind==='shed26'){
+      for(let x=-L*.43;x<L*.45;x+=L/9){
+        box('litglass',x,e+rise*.52,0,.75,.22,D*.33);
+        for(const side of [-1,1])box('white',x,e+rise*.30,side*D*.35,.23,.30,D*.27,0,0,side*Math.atan2(rise,D/2));
+      }
+      label('SHED 26',e-.55,Math.min(9,L*.28));
+    } else if(kind==='stables'){
+      // Repeated narrow stable bays, timber doors, red iron roof.
+      for(let x=-L*.36;x<L*.4;x+=L/4)box('brick',x,e+rise*.38,-D*.2,.85,1.8,.80);
+    }
+  } else if(kind==='museumHotel'){
+    const top=H*.93;mass('concrete',top);
+    const floors=4,fh=(top-1)/floors;
+    all(({at,line,bays,width,side})=>{
+      line('stone',.55,.85);
+      bays(Math.max(2,Math.round(width/3.5)),(x,w,i)=>{
+        at('white',x-w*.5,top*.52,.47,top*.93,.39);
+        for(let f=0;f<floors;f++){
+          const y=1+fh*(f+.50);
+          at(i%4===2?'litglass':'glazed',x,y,w*.82,fh*.68,.12,.05);
+          at('stone',x,y,.10,fh*.68,.10,.19);
+        }
+      });
+      for(let f=1;f<=floors;f++)line('white',.8+f*fh,.48,.32);
+      if(side===0){at('dark',0,1.6,5.5,3.2,.24);at('cream',0,3.4,8.2,.37,1.3,.24);}
+    });
+    B('stone',top+.15,L,D,.40);
+    mass('concrete',H-top,L*.28,D*.43,0,0,top);
+    // No contemporary QT facade, roof additions or murals.
+    label('HOTEL',top-.5,7);
+  } else if(kind==='freyberg'){
+    // Low concrete-and-glass natatorium with a shallow curved timber roof.
+    const e=H*.67,rise=H-e;
+    mass('white',1.1);mass('concrete',e,L,D*.84);
+    for(const side of [-1,1]){
+      box('glazed',0,(e+1.1)/2,side*D*.47,L-.5,e-1.1,.16);
+      box('white',0,1.25,side*D*.48,L,.45,.42);
+      box('white',0,e-.25,side*D*.48,L,.55,.45);
+      for(let x=-L/2+.6;x<L/2;x+=2.6)box('stone',x,(e+1.1)/2,side*D*.48,.14,e-1.1,.25);
+    }
+    const N=24;
+    for(let i=0;i<N;i++){
+      const t0=i/N*Math.PI,t1=(i+1)/N*Math.PI,
+        z0=Math.cos(t0)*D/2,z1=Math.cos(t1)*D/2,y0=Math.sin(t0)*rise,y1=Math.sin(t1)*rise;
+      box('roof',0,e+(y0+y1)/2,(z0+z1)/2,L+.35,.25,Math.hypot(z1-z0,y1-y0)+.05,0,0,Math.atan2(y0-y1,z1-z0));
+    }
+    const arch=new THREE.Shape();arch.moveTo(-D/2,0);
+    for(let i=0;i<=N;i++)arch.lineTo(-Math.cos(i/N*Math.PI)*D/2,Math.sin(i/N*Math.PI)*rise);
+    arch.lineTo(D/2,0);
+    for(const side of [-1,1])add(new THREE.ShapeGeometry(arch),'white',side*L/2,e,0,side*Math.PI/2);
+    face(1,({window,bays})=>bays(5,(x,w)=>window(x,1.4,w*.67,e*.58,false,'white')));
+  } else if(kind==='boatsheds'){
+    // Rows of little concrete boat garages with repeated individual ridges.
+    const n=Math.max(3,Math.round(L/5.8)),w=L/n,e=H*.68,rise=H-e;
+    B('concrete',.2,L,D,.4);
+    for(let i=0;i<n;i++){
+      const x=-L/2+w*(i+.5);
+      box('white',x,e/2,0,w-.08,e,D);
+      for(const side of [-1,1])box('slate',x+side*w/4,e+rise/2,0,Math.hypot(rise,w/2),.16,D,0,-side*Math.atan2(rise,w/2));
+      for(const side of [-1,1]){
+        const gable=new THREE.Shape([new THREE.Vector2(-w/2,0),new THREE.Vector2(w/2,0),new THREE.Vector2(0,rise)]);
+        add(new THREE.ShapeGeometry(gable),'white',x,e,side*D/2,side>0?0:Math.PI);
+        box(['blue','green','red','timber'][i%4],x,e*.40,side*(D/2+.06),w*.80,e*.77,.12);
+        box('white',x,e*.4,side*(D/2+.15),.08,e*.77,.09);
+      }
+    }
+  } else if(kind==='yachtclub'){
+    const e=H*.78;mass('white',e);roof(e,H-e,'green');
+    B('granite',.6,L,D,1.2);
+    all(({at,bays,line})=>{
+      line('roof',e*.5,.28);
+      bays(5,(x,w)=>{at('glazed',x,e*.74,w*.79,e*.27,.12);at('timber',x,e*.26,w*.48,e*.40,.13);});
+    });
+    label('PORT NICHOLSON',e-.6,Math.min(L*.65,12));
+  } else if(kind==='gerard'){
+    // Gothic red-brick church and four-storey monastery mass on the hillside.
+    const e=H*.70,w=L*.58,d=D*.84;
+    mass('brick',e,w,d,-L*.20,0);
+    for(let f=0;f<4;f++)for(let i=0;i<7;i++){
+      const x=-L*.48+(i+.5)*w/7,y=2.3+f*e/4;
+      for(const z of [-d/2-.06,d/2+.06]){
+        box('cream',x,y,z,2.35,2.8,.13);
+        box('glazed',x,y,z+Math.sign(z)*.10,1.95,2.48,.09);
+        box('stone',x,y,z+Math.sign(z)*.16,.10,2.48,.06);
+      }
+    }
+    for(let f=1;f<=4;f++)B('cream',e*f/4,w+.2,d+.2,.26,-L*.20);
+    for(const side of [-1,1])box('slate',-L*.20,e+2,side*d/4,w,.24,Math.hypot(d/2,4),0,0,side*Math.atan2(4,d/2));
+    const cw=L*.40,cd=D*.70,cx=L*.29,ce=H*.70;
+    mass('rust',ce,cw,cd,cx,0);
+    for(const side of [-1,1])box('slate',cx+side*cw/4,ce+(H-ce)/2,0,Math.hypot(cw/2,H-ce),.24,cd,0,-side*Math.atan2(H-ce,cw/2));
+    for(const side of [-1,1]){
+      const z=side*(cd/2+.05),s=new THREE.Shape([new THREE.Vector2(-cw/2,0),new THREE.Vector2(cw/2,0),new THREE.Vector2(0,H-ce)]);
+      add(new THREE.ShapeGeometry(s),'brick',cx,ce,z,side>0?0:Math.PI);
+      for(let i=-1;i<=1;i++){
+        const a=new THREE.Shape();a.moveTo(-1.15,0);a.lineTo(1.15,0);a.lineTo(1.15,4.5);a.quadraticCurveTo(1.05,5.6,0,6.6);a.quadraticCurveTo(-1.05,5.6,-1.15,4.5);a.closePath();
+        add(new THREE.ShapeGeometry(a),'glazed',cx+i*3.5,ce-8,z+side*.06,side>0?0:Math.PI);
+      }
+      for(let i=-2;i<=2;i++)box('cream',cx+i*cw*.18,ce*.48,z,.32,ce*.88,.35);
+    }
+    box('iron',cx,H+.6,0,.15,1.8,.15);box('iron',cx,H+.95,0,1.35,.14,.15);
+  } else if(kind==='embassy'){
+    const top=H*.87;classical({wall:'cream',floors:3,columns:true,top,frontArch:true});
+    B('cream',top+.35,L,D,.7);
+    mass('white',H-top-.7,L*.62,D*.94,0,0,top+.7);
+    face(0,({at})=>{
+      at('dark',0,1.5,L*.58,3,.21);
+      at('cream',0,3.65,L*.70,.48,2,.23);
+      at('red',0,4.05,L*.63,.62,.20,.33);
+      at('cream',0,top*.64,L*.62,.4,.45);
+    });
+    label('EMBASSY',top-.65,Math.min(11,L*.55));
+  } else if(kind==='villas'){
+    const n=Math.max(3,Math.round(L/13)),w=L/n,e=H*.69;
+    for(let i=0;i<n;i++){
+      const x=-L/2+w*(i+.5),d=D*(.76+.06*(i%3)),hh=e*(.90+.06*(i%3));
+      box(['cream','white','palegreen'][i%3],x,hh/2,0,w*.86,hh,d);
+      for(const side of [-1,1])box(i%2?'redroof':'green',x+side*w*.215,hh+(H-hh)/2,0,Math.hypot(w*.43,H-hh),.16,d,0,-side*Math.atan2(H-hh,w*.43));
+      for(const z of [-d/2-.06,d/2+.06]){
+        for(let j=-1;j<=1;j++)for(let f=0;f<2;f++)box('glazed',x+j*w*.24,hh*(.29+f*.43),z,w*.16,hh*.24,.14);
+        box('timber',x,1.1,z,w*.16,2.2,.15);
+        box('white',x,2.75,z+Math.sign(z)*.45,w*.87,.25,1.1);
+      }
+      box('brick',x+w*.25,H-.3,0,.65,2.2,.65);
+    }
   } else throw new Error('Unknown landmark '+kind);
   return k.finish();
 }

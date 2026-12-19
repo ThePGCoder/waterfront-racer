@@ -81,6 +81,22 @@ test('all race layouts populate real car bays and crowd cells off the driving su
     const years={original:1985,grandprix:1990,revised:1996};
     for(const layout of Object.keys(LAYOUTS)){
       const t=new Track(layout),scene=new THREE.Scene(),world=buildScenery(scene,t,years[layout]);
+      const fleet=scene.getObjectByName('Clyde Quay yacht fleet');
+      assert.ok(fleet?.userData.count>20&&fleet.children.length<10);
+      const portProps=scene.children.filter(g=>/^(Chaffers freight container|Chaffers dock forklift|Chaffers period flatbed truck|Historic street sign|Historic timber utility pole)/.test(g.name));
+      assert.ok(portProps.length>=20,layout+' dock detail missing');
+      for(const g of portProps){
+        g.updateMatrixWorld(true);
+        g.traverse(m=>{
+          if(!m.isMesh)return;
+          const a=m.geometry.attributes.position,p=new THREE.Vector3();
+          for(let i=0;i<a.count;i+=Math.max(1,Math.floor(a.count/75))){
+            p.fromBufferAttribute(a,i).applyMatrix4(m.matrixWorld);
+            assert.ok(t.distTo(p.x,p.z)>TRACK_WIDTH/2,layout+' dock object in racing surface');
+          }
+        });
+      }
+      if(years[layout]>=1993)assert.equal(scene.getObjectByName('Te Papa construction '+years[layout])?.userData.stage,years[layout]-1993);
       const cars=scene.getObjectByName('Period road cars');
       assert.ok(cars?.isGroup,layout+' no parked cars');
       const specs=new Map(ROAD_CARS.map(s=>[s.id,s]));
@@ -113,4 +129,22 @@ test('all race layouts populate real car bays and crowd cells off the driving su
       console.log(layout+': '+count+' parked cars, '+types.size+' types, '+world.crowd.count+' spectators in '+world.crowd.cells+' cells');
     }
   }finally{THREE.TextureLoader.prototype.load=original;}
+});
+
+test('Chaffers dock props and the construction stages have substantial original geometry',async()=>{
+  const {freightContainer,forklift,flatbedTruck,telegraphPole,yachtFleet,tePapaWorksite}=await import('../src/lib/game/chaffersScenery.js');
+  for(const make of [freightContainer,forklift,flatbedTruck,telegraphPole]){
+    const g=make(),b=new THREE.Box3().setFromObject(g);
+    assert.ok(!b.isEmpty()&&b.max.y>2&&g.children.length<10);
+  }
+  const fleet=yachtFleet([{x:0,z:0,yaw:0},{x:0,z:15,yaw:.2}]);
+  assert.equal(fleet.userData.count,2);assert.ok(fleet.children.length<10);
+  const stages=[1993,1994,1995,1996].map(y=>tePapaWorksite(y,159,96));
+  assert.deepEqual(stages.map(g=>g.userData.stage),[0,1,2,3]);
+  const triangles=g=>g.children.reduce((n,m)=>n+m.geometry.attributes.position.count/3,0);
+  assert.ok(triangles(stages[0])<triangles(stages[1]));
+  assert.ok(triangles(stages[1])<triangles(stages[2]));
+  assert.ok(triangles(stages[2])<triangles(stages[3]));
+  assert.ok(new THREE.Box3().setFromObject(stages[0]).max.y<3);
+  assert.ok(new THREE.Box3().setFromObject(stages[3]).max.y>40);
 });
