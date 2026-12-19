@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createLandmark, LANDMARK_KINDS, EXTRA_LANDMARKS, makeWharfGate, makeWharfCrane } from '../src/lib/game/waterfrontLandmarks.js';
+import { createLandmark, LANDMARK_KINDS, EXTRA_LANDMARKS, activeBuildings, makeWharfGate, makeWharfCrane } from '../src/lib/game/waterfrontLandmarks.js';
 import { buildTracedCity } from '../src/lib/game/citybuild.js';
 import { makeBuildingClearance } from '../src/lib/game/buildingClearance.js';
 import { Track, LAYOUTS, TRACK_WIDTH, onLand } from '../src/lib/game/track.js';
@@ -36,7 +36,7 @@ test('historic landmarks remain present and clear of the racing surface on all t
   for(const key of Object.keys(LAYOUTS)){
     const track=new Track(key), scene=new THREE.Scene();
     const result=buildTracedCity(scene,1990,(x,z)=>[x,z+100],makeBuildingClearance(track),()=>0,()=>true);
-    for(const name of Object.keys(LANDMARK_KINDS)){
+    for(const {name} of activeBuildings(1990).filter(b=>LANDMARK_KINDS[b.name])){
       const g=result.byName.get(name);
       assert.ok(g?.isGroup, key+' missing '+name);
       g.updateMatrixWorld(true);
@@ -57,5 +57,30 @@ test('historic props have physical 3D geometry with modest mesh counts',()=>{
   for(const create of [makeWharfGate,makeWharfCrane]){
     const g=create(),b=new THREE.Box3().setFromObject(g);
     assert.ok(!b.isEmpty()&&b.max.y>3&&g.children.length<12);
+  }
+});
+
+test('Chaffers era footprints reflect the hotel relocation and shed removal',()=>{
+  const names=year=>new Set(activeBuildings(year).map(b=>b.name));
+  assert.ok(!names(1985).has('Museum Hotel (original site)'));
+  assert.ok(names(1986).has('Museum Hotel (original site)'));
+  assert.ok(names(1992).has('Taranaki St wharf shed'));
+  assert.ok(!names(1993).has('Taranaki St wharf shed'));
+  assert.ok(!names(1993).has('Museum Hotel (original site)'));
+  assert.ok(names(1993).has('Museum Hotel (relocated)'));
+  for(const key of Object.keys(LAYOUTS)){
+    const t=new Track(key),scene=new THREE.Scene();
+    const {byName}=buildTracedCity(scene,1996,(x,z)=>[x,z+100],makeBuildingClearance(t));
+    const hotel=byName.get('Museum Hotel (relocated)');
+    assert.ok(hotel?.isGroup,key+' relocated hotel missing');
+    hotel.updateMatrixWorld(true);
+    hotel.traverse(m=>{
+      if(!m.isMesh)return;
+      const a=m.geometry.attributes.position,p=new THREE.Vector3();
+      for(let i=0;i<a.count;i+=Math.max(1,Math.floor(a.count/150))){
+        p.fromBufferAttribute(a,i).applyMatrix4(m.matrixWorld);
+        assert.ok(t.distTo(p.x,p.z)>TRACK_WIDTH/2-.05,key+' relocated hotel on road');
+      }
+    });
   }
 });
