@@ -125,6 +125,7 @@ export function makeRockWall(scene, segments, rand, onLand, keep = () => true) {
 // ---------------------------------------------------------------------------
 function colourise(geo, base, rand, vary = 0.12, shadeY = null) {
   const g = geo.index ? geo.toNonIndexed() : geo;
+  if (g !== geo) geo.dispose();
   const p = g.attributes.position;
   const c = new Float32Array(p.count * 3);
   const col = new THREE.Color(base);
@@ -154,93 +155,117 @@ function blob(r, rand, detail = 1) {
     const s = cache.get(key);
     p.setXYZ(i, p.getX(i) * s, p.getY(i) * s * 0.8, p.getZ(i) * s);
   }
-  g.computeVertexNormals();
+  const normal=g.attributes.normal;
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i)/.64,z=p.getZ(i),l=Math.hypot(x,y,z)||1;
+    normal.setXYZ(i,x/l,y/l,z/l);
+  }
+  normal.needsUpdate=true;
   return g;
 }
 
-/** Pōhutukawa: multi-trunk, wide dark-green dome. ~10 m across. */
-export function pohutukawaGeometry(rand) {
-  const parts = [];
-  const trunkCol = '#4d3b2c';
-  // spreading trunks
-  for (let k = 0; k < 4; k++) {
-    const a = (k / 4) * Math.PI * 2 + rand();
-    const len = 3 + rand() * 1.2;
-    const t = new THREE.CylinderGeometry(0.16, 0.32, len, 6);
-    t.translate(0, len / 2, 0);
-    t.rotateZ(0.45 + rand() * 0.25);
-    t.rotateY(a);
-    parts.push(colourise(t, trunkCol, rand, 0.1));
-  }
-  // canopy blobs in a low dome
-  const n = 9 + Math.floor(rand() * 4);
-  for (let k = 0; k < n; k++) {
-    const a = rand() * Math.PI * 2;
-    const rr = k === 0 ? 0 : 1.6 + rand() * 2.4;
-    const r = 1.8 + rand() * 1.1;
-    const b = blob(r, rand);
-    b.scale(1.2, 0.75, 1.2);
-    b.translate(Math.cos(a) * rr, 3.4 + (k === 0 ? 1.2 : rand() * 1.1) - rr * 0.12, Math.sin(a) * rr);
-    parts.push(colourise(b, rand() < 0.5 ? '#2f5a2a' : '#3a6631', rand, 0.16, [2.2, 5.5]));
-  }
-  // a few red flower clusters (it is December, after all)
-  for (let k = 0; k < 6; k++) {
-    const a = rand() * Math.PI * 2;
-    const rr = 1 + rand() * 3;
-    const f = blob(0.45, rand, 0);
-    f.translate(Math.cos(a) * rr, 4.6 + rand() * 0.8, Math.sin(a) * rr);
-    parts.push(colourise(f, '#b3202a', rand, 0.15));
-  }
-  return mergeGeometries(parts, false);
+// Tapered branching structure, rather than trunks ending abruptly in spheres.
+function branch(parts,a,b,r0,r1,rand,color='#5e5140',segments=8){
+  const A=new THREE.Vector3(...a),B=new THREE.Vector3(...b),d=B.clone().sub(A);
+  const g=new THREE.CylinderGeometry(r1,r0,d.length(),segments);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize()));
+  g.translate(...A.add(B).multiplyScalar(.5).toArray());
+  parts.push(colourise(g,color,rand,.13));
 }
-
-/** Street tree (plane/ash style): single trunk, rounder lighter canopy. */
-export function streetTreeGeometry(rand) {
-  const parts = [];
-  const t = new THREE.CylinderGeometry(0.14, 0.24, 4.2, 6);
-  t.translate(0, 2.1, 0);
-  parts.push(colourise(t, '#5b4a3a', rand, 0.1));
-  for (let k = 0; k < 6; k++) {
-    const a = rand() * Math.PI * 2;
-    const rr = k === 0 ? 0 : 0.9 + rand() * 1.2;
-    const b = blob(1.3 + rand() * 0.7, rand);
-    b.translate(Math.cos(a) * rr, 4.8 + rand() * 1.4, Math.sin(a) * rr);
-    parts.push(colourise(b, '#4f7a3a', rand, 0.15, [3.6, 7]));
+function crownClump(parts,center,r,rand,base,spread=1){
+  // Small overlapping, irregular foliage volumes with soft normals and a
+  // shaded core. Fine leaf sprays break up the silhouette rather than using
+  // a few conspicuous geometric balls.
+  const b=blob(r,rand,1);b.scale(1.10,spread,1.02);b.translate(...center);
+  parts.push(colourise(b,base,rand,.075,[center[1]-r,center[1]+r]));
+  const pos=[];
+  for(let j=0;j<20;j++){
+    const a=rand()*Math.PI*2,h=rand()*2-1,rr=Math.sqrt(1-h*h),rad=r*(.74+rand()*.46);
+    const cx=center[0]+Math.cos(a)*rr*rad,cy=center[1]+h*rad*spread,cz=center[2]+Math.sin(a)*rr*rad;
+    const d=.17+rand()*.16,w=d*(.32+rand()*.17),yaw=rand()*Math.PI*2;
+    const ux=Math.cos(yaw),uz=Math.sin(yaw),ny=(rand()-.5)*.25;
+    const ax=cx-ux*d,az=cz-uz*d,bx=cx+ux*d,bz=cz+uz*d;
+    const left=[cx-uz*w,cy+ny,cz+ux*w],right=[cx+uz*w,cy-ny,cz-ux*w],tip=[bx,cy+.05,bz],stem=[ax,cy-.04,az],ridge=[cx,cy+.05,cz];
+    pos.push(...stem,...left,...ridge,...left,...tip,...ridge,...tip,...right,...ridge,...right,...stem,...ridge);
   }
-  return mergeGeometries(parts, false);
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));geo.computeVertexNormals();
+  parts.push(colourise(geo,base,rand,.23,[center[1]-r,center[1]+r]));
 }
-
-/** Cabbage tree (tī kōuka): slim forked trunk with spiky tufts. */
-export function cabbageTreeGeometry(rand) {
-  const parts = [];
-  const t = new THREE.CylinderGeometry(0.1, 0.16, 3, 5);
-  t.translate(0, 1.5, 0);
-  parts.push(colourise(t, '#6b5a48', rand, 0.1));
-  for (let k = 0; k < 3; k++) {
-    const a = (k / 3) * Math.PI * 2 + rand();
-    const br = new THREE.CylinderGeometry(0.06, 0.09, 1.6, 5);
-    br.translate(0, 0.8, 0);
-    br.rotateZ(0.5);
-    br.rotateY(a);
-    br.translate(0, 3, 0);
-    parts.push(colourise(br, '#6b5a48', rand, 0.1));
-    // tuft of narrow leaves
-    const tip = new THREE.Vector3(Math.cos(-a) * 0.75, 4.35, Math.sin(-a) * 0.75);
-    for (let l = 0; l < 14; l++) {
-      const leaf = new THREE.ConeGeometry(0.05, 1.1, 3);
-      leaf.translate(0, 0.55, 0);
-      leaf.rotateZ((rand() - 0.5) * 2.4);
-      leaf.rotateY(rand() * Math.PI * 2);
-      leaf.translate(tip.x, tip.y, tip.z);
-      parts.push(colourise(leaf, '#6f8a3c', rand, 0.2));
+function rootedTree(main,rand){
+  const parts=[];
+  // Grey-brown root flare; curved main trunk and connected forks.
+  for(let i=0;i<6;i++){
+    const a=i*Math.PI/3;branch(parts,[Math.cos(a)*.44,.02,Math.sin(a)*.44],[0,.55,0],.065,.14,rand,'#70604b',6);
+  }
+  if(main==='pohutukawa'){
+    branch(parts,[0,0,0],[.13,1.2,-.1],.45,.33,rand,'#675a49',10);
+    const n=5,greens=['#294b2b','#345a32','#41663b','#3c5e34','#496f3d'];
+    for(let k=0;k<n;k++){
+      const a=k*Math.PI*2/n+rand()*.35,dir=[Math.cos(a),Math.sin(a)],fork=[dir[0]*1.2,2.7+rand()*.45,dir[1]*1.2],end=[dir[0]*2.3,4.0+rand()*.65,dir[1]*2.3];
+      branch(parts,[.13,1.15,-.1],fork,.27,.16,rand,'#665947');
+      branch(parts,fork,end,.17,.075,rand,'#605141');
+      for(let j=0;j<5;j++){
+        const ang=a+(j-2)*.43,rr=2.4+rand()*1.1;
+        const c=[Math.cos(ang)*rr,4.25+rand()*.95,Math.sin(ang)*rr];
+        branch(parts,end,[c[0],c[1]-.35,c[2]],.065,.025,rand,'#635642',5);
+        crownClump(parts,c,.9+rand()*.55,rand,greens[(k+j)%greens.length],.75);
+      }
     }
+    for(let j=0;j<7;j++){
+      const a=j*Math.PI*2/7,c=[Math.cos(a)*1.55,4.95+rand()*.60,Math.sin(a)*1.55];
+      crownClump(parts,c,1.0+rand()*.36,rand,greens[j%greens.length],.78);
+    }
+    // Subtle small flower clusters, scattered into the crown.
+    for(let j=0;j<12;j++){
+      const a=rand()*Math.PI*2,r=2.1+rand()*1.35,f=blob(.16+rand()*.11,rand,1);
+      f.translate(Math.cos(a)*r,4.8+rand()*.95,Math.sin(a)*r);
+      parts.push(colourise(f,j%2?'#992d28':'#b94032',rand,.12));
+    }
+  }else{
+    branch(parts,[0,0,0],[.12,2.5,0],.30,.18,rand,'#76634e',10);
+    branch(parts,[.12,2.5,0],[0,4.9,.16],.18,.085,rand,'#72604f');
+    for(let i=0;i<6;i++){
+      const a=i*Math.PI/3+rand()*.3,rad=1.1+rand()*.65,fork=[Math.cos(a)*rad,4.45+rand()*.55,Math.sin(a)*rad];
+      branch(parts,[.10,2.5+rand()*.8,0],fork,.13,.05,rand,'#73604c');
+      for(let j=0;j<3;j++){
+        const ang=a+(j-1)*.58,rr=rad+.5+rand()*.45;
+        const c=[Math.cos(ang)*rr,5.05+rand()*1.05,Math.sin(ang)*rr];
+        branch(parts,fork,[c[0],c[1]-.45,c[2]],.05,.018,rand,'#675743',5);
+        crownClump(parts,c,.83+rand()*.43,rand,['#527b3d','#416b36','#638647'][(j+i)%3],1.08);
+      }
+    }
+    for(let j=0;j<3;j++)crownClump(parts,[(j-1)*.8,6.2+rand()*.5,rand()-.5],1.1,rand,'#5b8441',1.15);
   }
-  return mergeGeometries(parts, false);
+  const g=mergeGeometries(parts,false);parts.forEach(p=>p.dispose());return g;
+}
+/** Pōhutukawa: spreading multi-trunk coastal evergreen. */
+export function pohutukawaGeometry(rand){return rootedTree('pohutukawa',rand);}
+export function streetTreeGeometry(rand){return rootedTree('street',rand);}
+
+/** Tī kōuka: grey branched trunk and many curved, strap-shaped leaves. */
+export function cabbageTreeGeometry(rand){
+  const parts=[];
+  branch(parts,[0,0,0],[.10,2.7,0],.22,.13,rand,'#81725d',9);
+  branch(parts,[.10,2.7,0],[0,3.6,.1],.13,.10,rand,'#786c57');
+  for(let k=0;k<3;k++){
+    const a=k*Math.PI*2/3+rand()*.25,tip=[Math.cos(a)*.8,4.35+rand()*.4,Math.sin(a)*.8];
+    branch(parts,[0,3.15,.1],tip,.10,.065,rand,'#796d58');
+    const pos=[];
+    for(let j=0;j<33;j++){
+      const phi=rand()*Math.PI*2,rad=.72+rand()*.95,rise=.3+rand()*.95,drop=.35+rand()*.5,width=.035+rand()*.04;
+      const point=(t,s)=>[tip[0]+Math.cos(phi)*rad*t+Math.sin(phi)*width*(1-t)*s,tip[1]+rise*Math.sin(t*Math.PI*.86)-drop*t*t,tip[2]+Math.sin(phi)*rad*t-Math.cos(phi)*width*(1-t)*s];
+      for(let i=0;i<6;i++){
+        const a=i/6,b=(i+1)/6;pos.push(...point(a,-1),...point(b,-1),...point(b,1),...point(a,-1),...point(b,1),...point(a,1));
+      }
+    }
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.computeVertexNormals();parts.push(colourise(g,'#71844b',rand,.24,[tip[1]-.4,tip[1]+1]));
+  }
+  const result=mergeGeometries(parts,false);parts.forEach(p=>p.dispose());return result;
 }
 
 /** Place a list of [x, z, scale] using a few geometry variants as instanced meshes. */
 export function plantTrees(scene, spots, makers, rand) {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.91, side: THREE.DoubleSide });
   const variants = makers.map((mk) => mk(rand));
   const buckets = variants.map(() => []);
   for (const s of spots) buckets[Math.floor(rand() * variants.length)].push(s);
@@ -250,13 +275,14 @@ export function plantTrees(scene, spots, makers, rand) {
   const sc = new THREE.Vector3();
   variants.forEach((geo, v) => {
     const list = buckets[v];
-    if (!list.length) return;
+    if (!list.length) {geo.dispose();return;}
     const mesh = new THREE.InstancedMesh(geo, mat, list.length);
     list.forEach(([x, z, s, y = 0], k) => {
       q.setFromAxisAngle(up, rand() * Math.PI * 2);
       m4.compose(new THREE.Vector3(x, y, z), q, sc.set(s, s * (0.9 + rand() * 0.2), s));
       mesh.setMatrixAt(k, m4);
     });
+    mesh.name = 'Vegetation instance ' + v;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     scene.add(mesh);
