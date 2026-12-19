@@ -12,6 +12,7 @@ import { buildTracedCity } from './citybuild.js';
 import { activeBuildings, makeWharfGate, makeWharfCrane } from './waterfrontLandmarks.js';
 import { freightContainer, forklift, flatbedTruck, telegraphPole, streetSign, yachtFleet, tePapaWorksite } from './chaffersScenery.js';
 import { buildCrowd } from './crowd.js';
+import { pitLayout, pitOpen, pitInside, pitReserved, buildPitLane } from './pitlane.js';
 import { chooseRoadCar, carFootprint, addParkedCars } from './periodTraffic.js';
 import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, pohutukawaGeometry, cabbageTreeGeometry, makeSky } from './nature.js';
 
@@ -55,7 +56,7 @@ function flatShape(points, y, material) {
 }
 
 /** Ribbon following the track between two lateral offsets. */
-function ribbon(T, latA, latB, y, vScale, from = 0, to = SAMPLES, step = 1) {
+function ribbon(T, latA, latB, y, vScale, from = 0, to = SAMPLES, step = 1, allow = () => true) {
   const pos = [];
   const uv = [];
   const idx = [];
@@ -67,7 +68,7 @@ function ribbon(T, latA, latB, y, vScale, from = 0, to = SAMPLES, step = 1) {
     pos.push(p.x + nm.x * latA, y, p.z + nm.z * latA, p.x + nm.x * latB, y, p.z + nm.z * latB);
     const v = (k * T.ds) / vScale;
     uv.push(0, v, 1, v);
-    if (n > 0) {
+    if (n > 0 && allow((k - step / 2) * T.ds)) {
       const a = (n - 1) * 2;
       idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
     }
@@ -83,7 +84,7 @@ function ribbon(T, latA, latB, y, vScale, from = 0, to = SAMPLES, step = 1) {
 }
 
 /** Vertical wall ribbon at a lateral offset. */
-function wallRibbon(T, lat, y0, y1, vScale, step = 2) {
+function wallRibbon(T, lat, y0, y1, vScale, step = 2, allow = () => true) {
   const pos = [];
   const uv = [];
   const idx = [];
@@ -97,7 +98,7 @@ function wallRibbon(T, lat, y0, y1, vScale, step = 2) {
     pos.push(x, y0, z, x, y1, z);
     const v = (k * T.ds) / vScale;
     uv.push(v, 0, v, 1);
-    if (n > 0) {
+    if (n > 0 && allow((k - step / 2) * T.ds)) {
       const a = (n - 1) * 2;
       idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
     }
@@ -205,6 +206,9 @@ const bannerTex = (text, bg, fg) =>
 export function buildScenery(scene, T, year = 1996, terrain = null, historicGround = true) {
   rand = rng(1996);
   const out = { gantryLights: [] };
+  const pit = T.pit = pitLayout(T);
+  out.pit=pit;
+  const pitClear=(x,z,pad=0)=>!pitReserved(pit,T,x,z,pad);
   const Y = {
     frankKitts: year >= 1990, // Frank Kitts Park
     library: year >= 1991,
@@ -497,6 +501,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
     const steel = new THREE.MeshStandardMaterial({ color: '#2b2f36', roughness: 0.6, metalness: 0.4 });
     const postG = new THREE.BoxGeometry(0.5, 7, 0.5);
     for (const s of [-1, 1]) {
+      if(s===pit.side&&pitInside(pit,T,0))continue;
       const post = new THREE.Mesh(postG, steel);
       post.position.set(s * (W / 2 + 1.6), 3.5, 0);
       gantry.add(post);
@@ -528,28 +533,42 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
   const concrete = concreteTex();
   const wallMat = new THREE.MeshStandardMaterial({ map: concrete, roughness: 0.95, side: THREE.DoubleSide });
   const WL = W / 2 + 0.5;
-  for (const s of [-1, 1]) {
-    for (const lat of [s * WL, s * (WL + 0.6)]) {
-      const m = new THREE.Mesh(wallRibbon(T, lat, 0, 1.05, 6), wallMat);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      scene.add(m);
+  // Archival photographs show a mixture of concrete blocks, Armco and
+  // local spectator fencing, not a continuous modern high catch fence.
+  const fenceMat=new THREE.MeshStandardMaterial({map:fenceTex(),transparent:true,alphaTest:.4,side:THREE.DoubleSide,roughness:.75,metalness:.35});
+  const steelMat=new THREE.MeshStandardMaterial({color:'#787c77',roughness:.8,metalness:.4});
+  const postGeo=new THREE.BoxGeometry(.075,1,.075);
+  for (const side of [-1,1]) {
+    const allow=d=>!(side===pit.side&&pitOpen(pit,T,d));
+    const armco=d=>year<=1988&&!pitInside(pit,T,d)&&d>260&&d<T.length-150&&Math.floor(d/48)%5===2;
+    const concreteAllowed=d=>allow(d)&&!armco(d);
+    for(const lat of [side*WL,side*(WL+.6)]){
+      const m=new THREE.Mesh(wallRibbon(T,lat,0,1.05,6,3,concreteAllowed),wallMat);m.castShadow=true;m.receiveShadow=true;scene.add(m);
     }
-    const top = new THREE.Mesh(ribbon(T, s * WL, s * (WL + 0.6), 1.05, 6, 0, SAMPLES, 2), wallMat);
-    scene.add(top);
-    const fence = new THREE.Mesh(
-      wallRibbon(T, s * (WL + 0.6), 1.05, 3.6, 3),
-      new THREE.MeshStandardMaterial({
-        map: fenceTex(),
-        transparent: true,
-        alphaTest: 0.4,
-        side: THREE.DoubleSide,
-        roughness: 0.5,
-        metalness: 0.6
-      })
-    );
-    scene.add(fence);
+    scene.add(new THREE.Mesh(ribbon(T,side*WL,side*(WL+.6),1.05,6,0,SAMPLES,2,concreteAllowed),wallMat));
+    for(const [low,high] of [[.45,.7],[.81,1.04]]){const rail=new THREE.Mesh(wallRibbon(T,side*WL,low,high,4,3,d=>allow(d)&&armco(d)),steelMat);rail.name='Period metal guardrail';scene.add(rail);}
+    const profile=d=>{
+      if(!allow(d)||armco(d)||side===pit.side&&pitInside(pit,T,d))return 0;
+      const i=T.sampleAt(d),p=T.pointAt(d,side*(WL+2.3));
+      if(!onLand(p.x,p.z)||T.distTo(p.x,p.z)<W/2+1.4)return 0;
+      // Higher mesh only in dense viewing zones and outside fast turns;
+      // short intermittent wire panels elsewhere, and open concrete on dock edges.
+      const nearStart=d<220||d>T.length-100;
+      const corner=Math.abs(T.curvature[i])>.018;
+      const sector=Math.floor(d/32);
+      if(year<=1986)return nearStart||corner&&sector%3!==0?1:sector%5===1?1:0;
+      return nearStart||corner&&sector%3!==0?2:sector%4<2?1:0;
+    };
+    for(const [kind,h] of [[1,1.2],[2,2.15]]){
+      const m=new THREE.Mesh(wallRibbon(T,side*(WL+.6),1.05,1.05+h,3,3,d=>profile(d)===kind),fenceMat);
+      m.name=kind===1?'Temporary spectator mesh':'Local tall catch fencing';scene.add(m);
+    }
+    const posts=[];for(let d=0;d<T.length;d+=4){const k=profile(d);if(k){const p=T.pointAt(d,side*(WL+.6));posts.push([p.x,p.z,k===1?1.2:2.15]);}}
+    const inst=new THREE.InstancedMesh(postGeo,steelMat,posts.length),matrix=new THREE.Matrix4(),q=new THREE.Quaternion();
+    posts.forEach(([x,z,h],i)=>inst.setMatrixAt(i,matrix.compose(new THREE.Vector3(x,1.05+h/2,z),q,new THREE.Vector3(1,h,1))));
+    inst.name='Trackside fence posts';scene.add(inst);
   }
+  buildPitLane(scene,T,pit);
 
   // sponsor hoardings on the barriers
   const BANNERS = [
@@ -573,6 +592,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
   for (let d = 30, k = 0; d < T.length - 20; d += 75, k++) {
     const i = Math.floor(d / T.ds);
     const side = k % 2 ? 1 : -1;
+    if(side===pit.side&&pitOpen(pit,T,d))continue;
     const p = T.samples[i];
     const n = T.normals[i];
     const b = new THREE.Mesh(bannerG, bannerMats[k % bannerMats.length]);
@@ -596,6 +616,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
     let c = 0;
     for (const i of spots) {
       const side = -Math.sign(T.curvature[i]);
+      if(side===pit.side&&pitInside(pit,T,i*T.ds))continue;
       for (const extra of [0, 0.9]) {
         const lat = side * (WL + 1.7 + extra); // stacked behind the concrete
         const p = T.samples[i];
@@ -604,10 +625,12 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
         tyres.setMatrixAt(c++, m4);
       }
     }
+    tyres.count=c;
     tyres.castShadow = true;
     scene.add(tyres);
   }
 
+  const racePropsAvoid=[];
   // --- pedestrian bridges over Jervois Quay -------------------------------
   // lat is measured from the track centre at sample i (+ = driver's right)
   function bridgeAt(i, latFrom, latTo, h, color, piers, banner) {
@@ -615,6 +638,11 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
     const n = T.normals[i];
     const t = T.tangents[i];
     const g = new THREE.Group();
+    const freeLat=l=>pitClear(p.x+n.x*l,p.z+n.z*l,.6);
+    // Footbridge landings/columns must flank the temporary pit road rather
+    // than becoming obstacles in it. Extend the deck at a pit-side landing.
+    for(let k=0;k<14&&!freeLat(latFrom);k++)latFrom+=Math.sign(latFrom);
+    for(let k=0;k<14&&!freeLat(latTo);k++)latTo+=Math.sign(latTo);
     const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.8 });
     const span = Math.abs(latTo - latFrom);
     const mid = (latFrom + latTo) / 2;
@@ -627,7 +655,14 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
       rail.position.set(0, h + 1, z);
       g.add(rail);
     }
-    for (const l of piers) {
+    for (let l of piers) {
+      if(!freeLat(l)){
+        const options=Array.from({length:12},(_,i)=>i+1).flatMap(v=>[l+v,l-v]);
+        const replacement=options.find(v=>freeLat(v)&&T.distTo(p.x+n.x*v,p.z+n.z*v)>W/2+.8&&v>=Math.min(latFrom,latTo)&&v<=Math.max(latFrom,latTo));
+        if(replacement==null)continue;
+        l=replacement;
+      }
+      racePropsAvoid.push({x:p.x+n.x*l,z:p.z+n.z*l,r:1.3,special:true});
       const pier = new THREE.Mesh(new THREE.BoxGeometry(1.0, h, 1.0), mat);
       pier.position.set(-(l - mid), h / 2, 0); // local x = −lateral
       g.add(pier);
@@ -640,6 +675,8 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
       const steps = Math.round(h / rise);
       for (const [end, dir] of [[1, 1], [-1, -1]]) {
         const x = end * (span / 2 + 1.15);
+        const l=mid-x;
+        racePropsAvoid.push({x:p.x+n.x*l+t.x*dir*5,z:p.z+n.z*l+t.z*dir*5,r:6,special:true});
         const landing = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.9, 4.5), mat);
         landing.position.set(x, h, 0);
         landing.castShadow = true;
@@ -708,6 +745,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
       const i = Math.floor(((k * 55 + 25) % T.length) / T.ds);
       const p = T.samples[i];
       const n = T.normals[i];
+      if(pit.side===1&&pitInside(pit,T,i*T.ds))return;
       const lat = W / 2 + 3.2; // driver's right = city side on the southbound start straight
       const g = new THREE.Group();
       const face = new THREE.Mesh(new THREE.PlaneGeometry(14, 2.6), new THREE.MeshBasicMaterial({ map: bannerTex(...bd) }));
@@ -725,7 +763,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
   }
 
   // --- buildings traced from the 1993 aerial --------------------------------
-  const avoid = []; // {x,z,r} where procedural buildings must not go
+  const avoid = [...racePropsAvoid]; // {x,z,r} where procedural buildings must not go
   let fkDeck = null; // raised Frank Kitts Park { poly, h }
   const lmMat = (c, r = 0.85, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
   const addMesh = (geo, mat, x, y, z, ry = 0) => {
@@ -758,7 +796,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
     const wharfProp = (factory, x, z, ry, radius) => {
       // Keep the whole prop's base on dry ground outside the barriers and buildings.
       for (const [dx,dz] of [[0,0],[radius,0],[-radius,0],[0,radius],[0,-radius]]) {
-        if (!onLand(x+dx,z+dz) || T.distTo(x+dx,z+dz) < W/2+3 || occupied(x+dx,z+dz)) return;
+        if (!pitClear(x+dx,z+dz) || !onLand(x+dx,z+dz) || T.distTo(x+dx,z+dz) < W/2+3 || occupied(x+dx,z+dz)) return;
       }
       const obj=factory();
       obj.position.set(x,groundY(x,z),z);obj.rotation.y=ry;scene.add(obj);
@@ -776,7 +814,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
     const placeDock=(factory,x,z,ry,r)=>{
       if(propPositions.some(p=>Math.hypot(p.x-x,p.z-z)<p.r+r+1))return false;
       for(const dx of [-r,0,r])for(const dz of [-r,0,r]){
-        if(!onLand(x+dx,z+dz)||occupied(x+dx,z+dz)||T.distTo(x+dx,z+dz)<W/2+3)return false;
+        if(!pitClear(x+dx,z+dz)||!onLand(x+dx,z+dz)||occupied(x+dx,z+dz)||T.distTo(x+dx,z+dz)<W/2+3)return false;
       }
       const o=factory();o.position.set(x,groundY(x,z),z);o.rotation.y=ry;scene.add(o);
       const a={x,z,r:r+.6,special:true};avoid.push(a);propPositions.push(a);return true;
@@ -958,7 +996,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
               // Car nose points along the bay depth axis, not across neighbouring bays.
               const yaw = Math.atan2(e2[0], e2[1]) + (off > MOD / 2 ? Math.PI : 0) + (rand() < .32 ? Math.PI : 0) + (rand() - .5) * .045;
               if (!carFootprint(spec,x,z,yaw).every(([px,pz]) =>
-                pointInPoly(px,pz,ring) && onLand(px,pz) && !inBuilding(px,pz) && T.distTo(px,pz) > W/2+3)) continue;
+                pointInPoly(px,pz,ring) && pitClear(px,pz) && onLand(px,pz) && !inBuilding(px,pz) && T.distTo(px,pz) > W/2+3)) continue;
               parked.push({x,z,yaw,spec});
               // Keep spectators off the parked vehicles.
               avoid.push({x,z,r:Math.hypot(spec.l,spec.w)/2+.2,special:true});
@@ -1002,7 +1040,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
     for (const [u0, u1, v0, v1, n, kind] of groups) {
       for (let k = 0, tries = 0; k < n && tries < n * 20; tries++) {
         const [x, z] = PX(u0 + rand() * (u1 - u0), v0 + rand() * (v1 - v0));
-        if (!onLand(x, z) || T.distTo(x, z) < W / 2 + (kind === 'park' ? 7 : 4.5)) continue;
+        if (!pitClear(x,z,1) || !onLand(x, z) || T.distTo(x, z) < W / 2 + (kind === 'park' ? 7 : 4.5)) continue;
         if (avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r)) continue;
         if(fkDeck&&pointInPoly(x,z,fkDeck.poly))continue;
         (kind === 'park' ? park : street).push([x, z, 0.8 + rand() * 0.4, groundY(x,z)]);
@@ -1023,7 +1061,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
       const lat = -(W / 2 + 2.2);
       const x = p.x + n.x * lat;
       const z = p.z + n.z * lat;
-      if (onLand(x, z) && T.distTo(x, z) > W / 2 + 1.5) spots.push([x, z, Math.atan2(n.x, n.z)]);
+      if (pitClear(x,z,.6) && onLand(x, z) && T.distTo(x, z) > W / 2 + 1.5) spots.push([x, z, Math.atan2(n.x, n.z)]);
     }
     const poleG = new THREE.CylinderGeometry(0.12, 0.16, 9, 6);
     const armG = new THREE.BoxGeometry(0.15, 0.15, 3);
@@ -1040,7 +1078,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
       m4.compose(new THREE.Vector3(x, 9, z), q, one);
       arms.setMatrixAt(k, m4);
     });
-    scene.add(poles, arms);
+    poles.name='Trackside lamps';arms.name='Trackside lamp arms';scene.add(poles, arms);
   }
 
   // Reference mode is reversible and preserves each frame's own UV/map.
@@ -1061,7 +1099,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
   out.setPhoto(historicGround);
 
   // --- spectators ------------------------------------------------------------
-  out.crowd = buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid });
+  out.crowd = buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid, pit });
 
   out.sceneryEnd = scene.children.length;
   return out;

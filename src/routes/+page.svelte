@@ -531,10 +531,22 @@
   {/if}
   {#if hud.pit}
     <div class="pitstop">
-      <b>PIT STOP</b>
+      <b>{hud.pit.stage}</b>
       <span class="secs">{hud.pit.left.toFixed(1)} s</span>
       <div class="pbar"><span style="width:{(1 - hud.pit.left / hud.pit.total) * 100}%"></span></div>
-      <small>Fuel{hud.pit.tyres ? ' · four new tyres' : ''}{hud.pit.repair ? ' · repairs' : ''}</small>
+      <small>Fuel: {Math.round(hud.fuel)}% / {Math.round(hud.pit.fuelTarget)}%{hud.pit.tyres ? ' · Tyres ' + hud.pit.changed + '/4' : ''}{hud.pit.repair ? ' · Repairs' : ''}</small>
+    </div>
+  {:else if hud.pitGuide}
+    <div class="pitguide">
+      <b>{hud.pitGuide.done ? 'PIT EXIT · 60 KM/H' : hud.pitGuide.inLane ? hud.pitGuide.passed ? 'BOX PASSED · EXIT' : 'YOUR BOX · ' + Math.max(0,hud.pitGuide.distance) + ' m' : 'PIT ENTRY ' + hud.pitGuide.side + (hud.pitGuide.distance < 170 ? ' · ' + hud.pitGuide.distance + ' m' : '')}</b>
+      {#if !hud.pitGuide.done && !hud.pitGuide.passed}
+        <small>{hud.pitGuide.inLane ? '60 km/h limiter · stop in yellow bay' : 'Enter the marked lane if you need service'}</small>
+        <div class="pitchoices">
+          {#each [['all','Full service'],['fuel','Fuel only'],['tyres','Tyres only']] as [id,label]}
+            <button class:chosen={hud.pitGuide.service===id} onclick={()=>game?.setPitService(id)}>{label}</button>
+          {/each}
+        </div>
+      {/if}
     </div>
   {/if}
   <button class="menubtn" class:attop={showTouch} onclick={() => game?.togglePause()} aria-label={hud.paused ? 'Resume' : 'Pause'}>{hud.paused ? '▶ Resume' : '❚❚ Pause'}</button>
@@ -791,7 +803,7 @@
               <dt>❚❚</dt><dd>Pause</dd>
             </dl>
             <h3>PIT STOPS</h3>
-            <p class="note" style="margin:0 0 6px">Stop inside the yellow box just before the start line. The crew fill you up for the rest of the race, fit new tyres if yours are worn and fix damage. You start with fuel for the race distance, up to a full tank of about six laps, so 10-lap races need a fuel stop. Tyres wear faster when you slide and grip drops as they go, so a stop for fresh rubber can pay off in longer races. In races of five laps or more the other cars stop once too.</p>
+            <p class="note" style="margin:0 0 6px">Follow the PIT IN signs into the separate pit lane. A 60 km/h limiter engages inside. Stop in your yellow bay facing forwards and release the throttle. Select full service, fuel only, or tyres only from the approach panel; watch fuel and individual tyres update as the crew work. Wait for GO, then follow PIT EXIT back to the racing line. Other cars use their own boxes in long races.</p>
             <h3>GAMEPAD</h3>
             <dl>
               <dt>Left stick</dt><dd>Steer</dd>
@@ -2034,6 +2046,12 @@
     color: #fff;
     z-index: 4;
   }
+  .pitguide {position:fixed;left:50%;top:19%;transform:translateX(-50%);z-index:4;background:rgba(8,18,38,.88);color:#fff;border:1px solid #d0ad35;border-radius:8px;padding:8px 12px;text-align:center;display:grid;gap:5px;max-width:94vw;}
+  .pitguide b {color:#ffd65b;font-size:14px;letter-spacing:.05em;}
+  .pitguide small {font-size:11px;color:#e3e4e6;}
+  .pitchoices {display:flex;gap:4px;justify-content:center;}
+  .pitchoices button {border:1px solid #48566a;border-radius:4px;background:#152135;color:#eee;padding:5px 8px;font-size:11px;cursor:pointer;white-space:nowrap;}
+  .pitchoices button.chosen {border-color:#ffd65b;color:#ffd65b;background:#3b3525;}
   .pitstop b {
     font-size: 26px;
     font-style: italic;

@@ -1,169 +1,134 @@
-// src/lib/game/crowd.js  [codebase: waterfront-racer]
-// Spectators: a couple of rows behind the fences all round the circuit (thicker at the
-// start and the corners), and along the edge of the raised Frank Kitts Park deck.
-// Original varied, instanced human meshes with cell-level LOD, independent
-// clothes/skin/hair and subtle movement. Returns { time } for frame updates.
+// Race-day crowds. Contemporary 1992 event listing identifies a paid
+// "gold" pit-straight grandstand. Its exact surveyed footprint is unknown:
+// build modular temporary stands ONLY in verified open-air trackside spaces.
 import * as THREE from 'three';
 import { TRACK_WIDTH as W, pointInPoly } from './track.js';
 import { activeBuildings } from './waterfrontLandmarks.js';
+import { pitReserved } from './pitlane.js';
 import { addSpectators } from './spectators.js';
 
-const MAX = 6500;
+const MAX=9000;
+const ROWS=7,RUN=12,DEPTH=.86,RISE=.48;
 
-export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] }) {
-  const spots = []; // [x, y, z, yaw, seated?]
-  const footprints=activeBuildings(year);
-  const inBuilding = (x, z) =>
-    footprints.some((b) => (!b.from || year >= b.from) && (!b.until || year <= b.until) && (b.pts ? pointInPoly(x, z, b.pts) : Math.hypot(x - b.oct[0], z - b.oct[1]) < b.oct[2] + 1.5)) ||
-    avoid.some((a) => a.special && Math.hypot(a.x - x, a.z - z) < a.r);
-  const nearCorner = (d) => T.corners.some((c) => Math.abs(c.sample * T.ds - d) < 55);
-  const onDeck = (x, z) => fkDeck && pointInPoly(x, z, fkDeck.poly);
-  const parkHeight = (x,z) => onDeck(x,z) ? (fkDeck.heightAt?.(x,z)??fkDeck.h) : 0;
-  const parkClear = (x,z) => !onDeck(x,z) || (fkDeck.seatHeight?.(x,z)==null && !(fkDeck.blocked??[]).some(p=>Math.hypot(x-p.x,z-p.z)<p.r));
-
-  // --- main grandstand on the start straight (like the 1991 photo: open blue-and-white tiers
-  // behind the fence, packed). Built on whichever side of the straight has room.
-  const STAND = { d0: 18, d1: 98, tiers: 9, rise: 0.48, depth: 0.85 };
-  const lat0 = W / 2 + 3.2;
-  const room = (side) => {
-    let bad = 0;
-    for (let d = STAND.d0; d <= STAND.d1; d += 4) {
-      const i = Math.floor(d / T.ds) % T.samples.length;
-      const p = T.samples[i];
-      const n = T.normals[i];
-      for (const l of [lat0, lat0 + STAND.tiers * STAND.depth]) {
-        const x = p.x + n.x * side * l;
-        const z = p.z + n.z * side * l;
-        if (!onLand(x, z) || inBuilding(x, z) || T.distTo(x, z) < W / 2 + 2.5) bad++;
-      }
+export function buildCrowd(scene,T,year,rand,{onLand,fkDeck,avoid=[],pit}){
+  const spots=[],cells=new Map(),footprints=activeBuildings(year);
+  const inBuilding=(x,z)=>footprints.some(b=>b.pts?pointInPoly(x,z,b.pts):Math.hypot(x-b.oct[0],z-b.oct[1])<b.oct[2]+.6)||avoid.some(a=>a.special&&Math.hypot(x-a.x,z-a.z)<a.r);
+  const onDeck=(x,z)=>fkDeck&&pointInPoly(x,z,fkDeck.poly);
+  const parkHeight=(x,z)=>onDeck(x,z)?(fkDeck.heightAt?.(x,z)??fkDeck.h):0;
+  const parkClear=(x,z)=>!onDeck(x,z)||(fkDeck.seatHeight?.(x,z)==null&&!(fkDeck.blocked??[]).some(p=>Math.hypot(x-p.x,z-p.z)<p.r));
+  const reserved=(x,z,p=0)=>pit&&pitReserved(pit,T,x,z,p);
+  const worldClear=(x,z)=>onLand(x,z)&&T.distTo(x,z)>W/2+1.6&&!inBuilding(x,z)&&!reserved(x,z,.35);
+  function add(s,min=.43){
+    const [x,y,z]=s,ix=Math.floor(x/.8),iz=Math.floor(z/.8);
+    for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)for(const p of cells.get((ix+a)+','+(iz+b))??[])if(Math.abs(y-p[1])<.7&&Math.hypot(x-p[0],z-p[2])<min)return false;
+    if(spots.length>=MAX)return false;
+    const key=ix+','+iz;if(!cells.has(key))cells.set(key,[]);cells.get(key).push(s);spots.push(s);return true;
+  }
+  // A whole module must fit, including its back row, rails and aisles. Check
+  // every metre of the footprint and a margin, not just chair centres.
+  const modules=[];
+  const standClear=(x,z)=>worldClear(x,z)&&!onDeck(x,z)&&!reserved(x,z,1);
+  const findModule=(d,side,offset)=>{
+    const geo=[];
+    for(let along=-1;along<=RUN+1;along+=1)for(let lat=offset-.8;lat<=offset+ROWS*DEPTH+1;lat+=.75){
+      const p=T.pointAt(d+along,side*lat);
+      if(!standClear(p.x,p.z)||Math.abs(T.curvature[T.sampleAt(d+along)])>.012)return null;
+      geo.push(p);
     }
-    return bad;
+    const p=T.pointAt(d+RUN/2,side*(offset+ROWS*DEPTH/2));
+    if(modules.some(m=>Math.hypot(p.x-m.x,p.z-m.z)<RUN+2))return null;
+    return {d,side,off:offset,x:p.x,z:p.z};
   };
-  const standSide = room(1) <= room(-1) ? 1 : -1;
-  {
-    const steps = [];
-    const seats = [];
-    for (let d = STAND.d0; d < STAND.d1; d += 2) {
-      const i = Math.floor(d / T.ds) % T.samples.length;
-      const p = T.samples[i];
-      const n = T.normals[i];
-      const t = T.tangents[i];
-      const yaw = Math.atan2(t.x, t.z);
-      for (let k = 0; k < STAND.tiers; k++) {
-        const l = standSide * (lat0 + (k + 0.5) * STAND.depth);
-        const x = p.x + n.x * l;
-        const z = p.z + n.z * l;
-        if (!onLand(x, z) || inBuilding(x, z) || T.distTo(x, z) < W / 2 + 2.5) continue;
-        const h = (k + 1) * STAND.rise;
-        steps.push([x, h, z, yaw]);
-        seats.push([x, h, z, yaw, k]);
-        // spectators: two to a 2 m step, a few empty seats
-        for (const a of [-0.5, 0.5]) {
-          if (rand() > 0.9) continue;
-          const sx = x + t.x * (a + (rand() - 0.5) * 0.3) - n.x * standSide * 0.1;
-          const sz = z + t.z * (a + (rand() - 0.5) * 0.3) - n.z * standSide * 0.1;
-          if(!onLand(sx,sz) || inBuilding(sx,sz) || T.distTo(sx,sz)<W/2+1.6)continue;
-          spots.push([sx, h, sz, Math.atan2(p.x - sx, p.z - sz) + (rand() - 0.5) * 0.35, true]);
+  // Focus on the documented pit-straight area. On layouts where the pit
+  // occupies the verge, the stand can be set behind it in an open parcel.
+  const target=pit?pit.entry+pit.center:60;
+  const candidates=[];
+  for(let delta=-180;delta<=210;delta+=RUN+1)for(const side of [-1,1])for(const off of [W/2+3.2, W/2+10.7]){
+    const d=target+delta;
+    candidates.push({d,side,off,rank:Math.abs(delta)+(off>12?35:0)});
+  }
+  candidates.sort((a,b)=>a.rank-b.rank);
+  for(const c of candidates){if(modules.length>=6)break;const m=findModule(c.d,c.side,c.off);if(m)modules.push(m);}
+  const grandstand=new THREE.Group();grandstand.name='Open-air pit straight grandstand';grandstand.userData={modules:modules.length,rows:ROWS,approximate:true};scene.add(grandstand);
+  const mats={body:new THREE.MeshStandardMaterial({color:'#9fa3a1',roughness:.85}),seat:new THREE.MeshStandardMaterial({color:'#32648b',roughness:.8}),steel:new THREE.MeshStandardMaterial({color:'#535b60',metalness:.4,roughness:.72})};
+  const stepGeo=new THREE.BoxGeometry(1,1,1),box=new THREE.Matrix4(),q=new THREE.Quaternion(),up=new THREE.Vector3(0,1,0);
+  const transforms={body:[],seat:[],steel:[]};
+  const addBox=(kind,d,lat,y,w,h,len)=>{
+    const p=T.pointAt(d,lat);transforms[kind].push([p.x,y,p.z,T.headingAt(d),w,h,len]);
+  };
+  for(const m of modules){
+    for(let j=0;j<6;j++){
+      const d=m.d+j*2+1;
+      for(let row=0;row<ROWS;row++){
+        const lat=m.side*(m.off+(row+.5)*DEPTH),h=(row+1)*RISE;
+        addBox('body',d,lat,h/2,DEPTH+.02,h,2.02);
+        addBox('seat',d,lat+m.side*.12,h+.28,.40,.10,1.88);
+        addBox('steel',d,lat+m.side*.12,h+.12,.12,.25,1.72);
+        // aisle at end of the temporary stand, scattered empty seats.
+        for(let a=-.67;a<.8;a+=.66+rand()*.22){
+          if(rand()<.18)continue;
+          const pp=T.pointAt(d+a,lat+m.side*.10);
+          const p=T.pointAt(d+a);
+          add([pp.x,h-.2,pp.z,Math.atan2(p.x-pp.x,p.z-pp.z)+(rand()-.5)*.24,true,rand()<.09?'child':null],.42);
         }
       }
+      const back=m.side*(m.off+ROWS*DEPTH);
+      addBox('steel',d,back,ROWS*RISE+.52,.08,1.02,2);
     }
-    const m4 = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    // stepped concrete/scaffold body: each piece runs from the ground to its tier
-    const stepG = new THREE.BoxGeometry(2.04, 1, STAND.depth + 0.02);
-    stepG.translate(0, -0.5, 0);
-    const body = new THREE.InstancedMesh(stepG, new THREE.MeshStandardMaterial({ color: '#c9ccd0', roughness: 0.85 }), steps.length);
-    steps.forEach(([x, h, z, yaw], k) => body.setMatrixAt(k, m4.compose(new THREE.Vector3(x, h, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(1, h, 1))));
-    body.castShadow = body.receiveShadow = true;
-    scene.add(body);
-    // seat rows: blue with a white band every third tier
-    const seatG = new THREE.BoxGeometry(2.0, 0.13, 0.42);
-    const seatM = new THREE.InstancedMesh(seatG, new THREE.MeshStandardMaterial({ roughness: 0.6 }), seats.length);
-    const c = new THREE.Color();
-    seats.forEach(([x, h, z, yaw, k], j) => {
-      const back = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).multiplyScalar(standSide * 0.10);
-      seatM.setMatrixAt(j, m4.compose(new THREE.Vector3(x + back.x, h + 0.37, z + back.z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)));
-      seatM.setColorAt(j, c.set(k % 3 === 2 ? '#e9ecef' : '#1f4fa3'));
-    });
-    seatM.receiveShadow = true;
-    const brackets = new THREE.InstancedMesh(new THREE.BoxGeometry(1.70,.30,.14), new THREE.MeshStandardMaterial({color:'#757e86',roughness:.84}),seats.length);
-    seats.forEach(([x,h,z,yaw],j)=>{
-      const back=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)).multiplyScalar(standSide*.10);
-      brackets.setMatrixAt(j,m4.compose(new THREE.Vector3(x+back.x,h+.15,z+back.z),q.setFromAxisAngle(up,yaw),new THREE.Vector3(1,1,1)));
-    });
-    scene.add(brackets,seatM);
-    // back rail and sponsor boards along the top
-    const rail = new THREE.InstancedMesh(new THREE.BoxGeometry(2.04, 1.1, 0.08), new THREE.MeshStandardMaterial({ color: '#1d2f66', roughness: 0.5 }), Math.ceil((STAND.d1 - STAND.d0) / 2));
-    let r = 0;
-    for (let d = STAND.d0; d < STAND.d1; d += 2) {
-      const i = Math.floor(d / T.ds) % T.samples.length;
-      const p = T.samples[i];
-      const n = T.normals[i];
-      const t = T.tangents[i];
-      const l = standSide * (lat0 + STAND.tiers * STAND.depth + 0.05);
-      const x = p.x + n.x * l;
-      const z = p.z + n.z * l;
-      if (!onLand(x, z) || inBuilding(x, z)) continue;
-      rail.setMatrixAt(r++, m4.compose(new THREE.Vector3(x, STAND.tiers * STAND.rise + 0.55, z), q.setFromAxisAngle(up, Math.atan2(t.x, t.z)), new THREE.Vector3(1, 1, 1)));
-    }
-    rail.count = r;
-    scene.add(rail);
   }
-
-  // behind the fences
-  for (let d = 0; d < T.length; d += 1.05) {
-    const i = Math.floor(d / T.ds) % T.samples.length;
-    const p = T.samples[i];
-    const n = T.normals[i];
-    const t = T.tangents[i];
-    const dense = d < 140 || d > T.length - 60 ? 0.92 : nearCorner(d) ? 0.8 : 0.42;
-    for (const side of [-1, 1])
-      for (let row = 0; row < 3; row++) {
-        if (side === standSide && d > STAND.d0 - 2 && d < STAND.d1 + 2) continue; // the grandstand is there
-        if (rand() > dense * (row === 2 ? 0.45 : 1)) continue;
-        const lat = side * (W / 2 + 2.1 + row * 0.85 + rand() * 0.35);
-        const along = (rand() - 0.5) * 0.7;
-        const x = p.x + n.x * lat + t.x * along;
-        const z = p.z + n.z * lat + t.z * along;
-        if (!onLand(x, z) || T.distTo(x, z) < W / 2 + 1.6 || inBuilding(x, z)) continue;
-        if(!parkClear(x,z))continue;
-        const y = parkHeight(x,z);
-        spots.push([x, y, z, Math.atan2(p.x - x, p.z - z) + (rand() - 0.5) * 0.8]);
-      }
+  for(const [kind,arr] of Object.entries(transforms)){
+    if(!arr.length)continue;const mesh=new THREE.InstancedMesh(stepGeo,mats[kind],arr.length);mesh.name='Grandstand '+kind;
+    arr.forEach(([x,y,z,yaw,w,h,l],i)=>mesh.setMatrixAt(i,box.compose(new THREE.Vector3(x,y,z),q.setFromAxisAngle(up,yaw),new THREE.Vector3(w,h,l))));
+    mesh.castShadow=mesh.receiveShadow=true;grandstand.add(mesh);
   }
-  // along the top of the Frank Kitts Park walls, looking down on the promenade
-  if (fkDeck) {
-    const ring = fkDeck.poly;
-    for (let k = 0; k < ring.length; k++) {
-      const [x0, z0] = ring[k];
-      const [x1, z1] = ring[(k + 1) % ring.length];
-      const L = Math.hypot(x1 - x0, z1 - z0);
-      for (let d = 0; d < L; d += 0.9) {
-        for (const inset of [1.0, 1.9, 3.2]) {
-          if (rand() > (inset > 3 ? 0.35 : 0.75)) continue;
-          // step inwards (towards the deck's inside) from the edge
-          const ex = x0 + ((x1 - x0) * d) / L;
-          const ez = z0 + ((z1 - z0) * d) / L;
-          let nx = -(z1 - z0) / L;
-          let nz = (x1 - x0) / L;
-          if (!pointInPoly(ex + nx * 2, ez + nz * 2, ring)) {
-            nx = -nx;
-            nz = -nz;
+  const inStand=(x,z)=>modules.some(m=>{
+    const i=T.nearestLocal(x,z,T.sampleAt(m.d+RUN/2),18),d=i*T.ds,delta=((d-m.d+T.length)%T.length);
+    const l=T.lateral(x,z,i)*m.side;
+    return delta<RUN+1&&l>=m.off-.7&&l<=m.off+ROWS*DEPTH+.8;
+  });
+  const nearCorner=d=>T.corners.some(c=>Math.abs(c.sample*T.ds-d)<55);
+  // Variable gaps, clusters and families with smaller children. A spatial hash
+  // rejects overlaps even where parallel parts of the circuit pass each other.
+  const groundPerson=(d,side,row,child=false)=>{
+    const i=T.sampleAt(d),p=T.pointAt(d),lat=side*(W/2+2.2+row*.83+(rand()-.5)*.63);
+    const v=T.pointAt(d+(rand()-.5)*.65,lat),{x,z}=v;
+    if(!worldClear(x,z)||inStand(x,z)||!parkClear(x,z))return false;
+    const y=parkHeight(x,z),yaw=Math.atan2(p.x-x,p.z-z)+(rand()-.5)*1.15;
+    return add([x,y,z,yaw,false,child?'child':null],child?.37:.47);
+  };
+  for(const side of [-1,1]){
+    for(let d=0;d<T.length;){
+      const close=d<175||d>T.length-100||nearCorner(d),density=close?.94:.69;
+      const cluster=.5+rand()*6.8;
+      if(rand()<density){
+        const rows=close?4:3+(rand()<.45?1:0);
+        for(let q=0;q<cluster;q+=.47+rand()*.72){
+          for(let row=0;row<rows;row++){
+            if(rand()>(row===0?.94:row===1?.85:row===2?.70:.53))continue;
+            const ok=groundPerson(Math.min(T.length-.1,d+q),side,row);
+            if(ok&&rand()<.16)groundPerson(Math.min(T.length-.1,d+q+.48),side,row,true);
           }
-          const x = ex + nx * inset;
-          const z = ez + nz * inset;
-          const i = T.nearestGlobal(x, z);
-          if (!pointInPoly(x,z,ring) || !onLand(x,z) || T.distTo(x, z) > 45 || T.distTo(x,z)<W/2+1.6 || inBuilding(x,z)) continue; // only the edges that overlook the circuit
-          if(!parkClear(x,z))continue;
-          spots.push([x, parkHeight(x,z), z, Math.atan2(T.samples[i].x - x, T.samples[i].z - z) + (rand() - 0.5) * 0.6]);
         }
       }
+      d+=cluster+.22+rand()*(close?2.5:5.5);
     }
   }
-  if(fkDeck?.seatSlots)spots.push(...fkDeck.seatSlots.filter(([x,,z])=>onLand(x,z)&&T.distTo(x,z)>W/2+2.2));
-  while (spots.length > MAX) spots.splice(Math.floor(rand() * spots.length), 1);
-  if (!spots.length) return { time: { value: 0 } };
-
+  if(fkDeck){
+    const ring=fkDeck.poly;
+    for(let k=0;k<ring.length;k++){
+      const [x0,z0]=ring[k],[x1,z1]=ring[(k+1)%ring.length],L=Math.hypot(x1-x0,z1-z0);
+      for(let d=0;d<L;d+=.45+rand()*1.05)for(const inset of [1,1.9,3.2]){
+        if(rand()>(inset>3?.43:.82))continue;
+        const ex=x0+(x1-x0)*d/L,ez=z0+(z1-z0)*d/L;
+        let nx=-(z1-z0)/L,nz=(x1-x0)/L;
+        if(!pointInPoly(ex+nx*2,ez+nz*2,ring)){nx=-nx;nz=-nz;}
+        const x=ex+nx*(inset+rand()*.2),z=ez+nz*(inset+rand()*.2);
+        if(!onDeck(x,z)||!worldClear(x,z)||!parkClear(x,z)||T.distTo(x,z)>45)continue;
+        const p=T.samples[T.nearestGlobal(x,z)];
+        add([x,parkHeight(x,z),z,Math.atan2(p.x-x,p.z-z)+(rand()-.5)*.8,false,rand()<.13?'child':null]);
+      }
+    }
+    for(const s of fkDeck.seatSlots??[]){if(worldClear(s[0],s[2]))add([...s,rand()<.12?'child':null],.39);}
+  }
   return addSpectators(scene,spots,rand);
 }
