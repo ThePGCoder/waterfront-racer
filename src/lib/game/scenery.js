@@ -201,7 +201,7 @@ const bannerTex = (text, bg, fg) =>
 // ---------- building geometry (merged, UV-scaled boxes) ----------------------
 
 // ---------- main builder ----------------------------------------------------
-export function buildScenery(scene, T, year = 1996, terrain = null, historicGround = false) {
+export function buildScenery(scene, T, year = 1996, terrain = null, historicGround = true) {
   rand = rng(1996);
   const out = { gantryLights: [] };
   const Y = {
@@ -329,6 +329,16 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
       const outer = sheet(E.minX, E.maxX, E.minZ, E.maxZ, step, null, cleanGroundMaterial(grain,satellite), -0.3);
       outer.name='Mapbox terrain transition';
       prepareGround(outer.geometry,terrain,satelliteMask);
+      // Historic mode restores the original full Mapbox backdrop beyond
+      // the photos, without the procedural district mask cutting into it.
+      // Both materials use the same terrain geometry, shoreline and heights.
+      const modern = outer.material;
+      const historic = satellite
+        ? new THREE.MeshStandardMaterial({map:satellite,roughness:1})
+        : new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+      if(satellite)outer.geometry.setAttribute('uv',outer.geometry.attributes.satUV);
+      photo.layers.push({mesh:outer,historical:historic,clean:modern});
+      outer.material=historicGround?historic:modern;
       const p = outer.geometry.attributes.position;
       for (let i = 0; i < p.count; i++) {
         const x=p.getX(i),z=p.getZ(i),e=terrain?.elevation(x,z);
