@@ -29,3 +29,28 @@ Materials are deterministic procedural tiles (brick, stone, roof, wood and glass
 - Richard Craill's retrospective survey of the 1996 layout describes the pits continuing straight from the Hunter Street final complex along the other carriageway, separated by the Jervois Quay median: https://www.theracetorque.com/2024/05/28-years-later-revisiting-the-wellington-street-circuit/ . The revised playable layout preserves its existing centreline; the free parallel carriageway is used for the pits. Older original/Grand Prix game layouts occupy both carriageways, so their bays use the clear city-side verge. These are gameplay approximations, not exact surveyed pit locations.
 - Martin Smith's 1985 photographs and the contemporary recollections published by Driven document concrete blocks, tyres and shipping containers, and pit crews changing tyres: https://www.drivencarguide.co.nz/news/the-1985-wellington-500-35-years-on/ . The Masterton Motorplex history also documents reuse of the original temporary concrete barriers: https://www.mastertonmotorplex.co.nz/track-history/ . Images (including Te Ara's 1988 photo: https://teara.govt.nz/en/photograph/39935/nissan-mobil-500-wellington-street-race-1988) inform an approximate mix of concrete, metal guardrails and localized mesh rather than uniform modern catch fencing. The exact sections fitted with mesh are not established.
 - Six service bays, staged fuel/tyres/repair, choice of service, 60 km/h in-game limiter, crew animation and AI stop timing are designed for playable compressed races; the limiter is a game rule rather than a claim about the original event regulations.
+
+## Interactive 1993 building survey
+
+Open `/survey` (also linked as **1993 map** in the race menu). The same
+1993 aerial and geodata calibration used by the game is displayed north-up,
+with a fixed 50 m grid: A01 begins at world x=-600, z=-1200; letters advance
+east, rows advance south. The original-resolution aerial coordinates are
+reported even though the served JPEG is downsampled. The 1988 companion
+can be enabled for Chaffers and Clyde Quay where the 1993 frame ends.
+
+Existing active 1993 building footprints are labelled B001–B074. Their
+source keys refer to the game building catalogue. Click a footprint to
+inspect or correct it, or trace a new building (ground footprint preferred,
+visible roof if obscured), or drop a pin when only a location is known.
+Record name, height if known, and research notes. Save references as drafts.
+Export the JSON (or copy it) for review and use in subsequent modelling
+commits. Import merges saved corrections by source key or new reference ID.
+
+The survey intentionally has no write path to the racing scene and no server
+storage. It is a reviewable draft, saved on this browser until exported.
+Coordinates are exact in the game's coordinate system, not surveyed property
+locations; the historical photo calibration has a median fit error of about
+1.7 m along Jervois/Customhouse Quay, and roofs can be displaced by oblique
+photography. Verify visible roof traces against period evidence before
+replacing a model's base. The extension is from 1988, not 1993 evidence.
