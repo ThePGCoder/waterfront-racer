@@ -1,0 +1,116 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { ROAD_CARS, chooseRoadCar, carFootprint, createRoadCarGeometry } from '../src/lib/game/periodTraffic.js';
+import { POSES, createSpectatorGeometry, makeSpectatorMaterial, addSpectators } from '../src/lib/game/spectators.js';
+import { buildScenery } from '../src/lib/game/scenery.js';
+import { Track, TRACK_WIDTH, onLand, LAYOUTS } from '../src/lib/game/track.js';
+
+function rng(seed=1987){return()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);}
+const boundsOf=parts=>Object.values(parts).reduce((b,g)=>b.union(g.boundingBox),new THREE.Box3());
+
+test('six distinct period road cars have real scales, independent paint and trim, and ground-contact tyres',()=>{
+  for(const s of ROAD_CARS){
+    const g=createRoadCarGeometry(s),b=boundsOf(g);
+    assert.deepEqual(Object.keys(g),['paint','glass','trim']);
+    assert.ok(Math.abs(b.min.y)<.001,s.id+' tyre ground contact');
+    assert.ok(Math.abs(b.max.y-s.h)<.04,s.id+' height');
+    assert.ok(b.max.x-b.min.x<s.w+.36,s.id+' width');
+    assert.ok(b.max.z-b.min.z<s.l+.27,s.id+' length');
+    assert.ok(Object.values(g).reduce((n,a)=>n+a.attributes.position.count/3,0)<1800,s.id+' triangle budget');
+    for(const geom of Object.values(g))assert.ok(geom.attributes.position.array.every(Number.isFinite));
+    const low=createRoadCarGeometry(s,false);
+    assert.ok(Object.values(low).reduce((n,a)=>n+a.attributes.position.count/3,0)<800,s.id+' distance budget');
+    Object.values(g).forEach(a=>a.dispose());Object.values(low).forEach(a=>a.dispose());
+  }
+  const early=rng(),late=rng(),earlyModels=new Set(),lateModels=new Set();
+  for(let i=0;i<1000;i++){earlyModels.add(chooseRoadCar(1985,early).id);lateModels.add(chooseRoadCar(1996,late).id);}
+  assert.equal(earlyModels.size,5);assert.equal(lateModels.size,6);
+  assert.ok(!earlyModels.has('aero'));assert.ok(lateModels.has('aero'));
+});
+
+test('parking clearance samples follow the actual oriented car body',()=>{
+  const s=ROAD_CARS[1],p0=carFootprint(s,0,0,0),p1=carFootprint(s,0,0,Math.PI/2);
+  assert.ok(Math.max(...p0.map(p=>p[1]))>Math.max(...p0.map(p=>p[0])));
+  assert.ok(Math.max(...p1.map(p=>p[0]))>Math.max(...p1.map(p=>p[1])));
+});
+
+test('spectator poses use human dimensions and simplified distant meshes',()=>{
+  for(const pose of POSES){
+    const hi=createSpectatorGeometry(pose,true),lo=createSpectatorGeometry(pose,false);
+    hi.computeBoundingBox();lo.computeBoundingBox();
+    assert.ok(hi.boundingBox.min.y>=-.03);
+    assert.ok(hi.boundingBox.max.y>(pose==='seated'?1.25:1.60));
+    assert.ok(hi.boundingBox.max.y<(pose==='seated'?1.45:1.95));
+    assert.ok(hi.attributes.position.count/3<900);
+    assert.ok(lo.attributes.position.count/3<230);
+    assert.ok(hi.attributes.surfaceKind.array.includes(0)&&hi.attributes.surfaceKind.array.includes(1)&&hi.attributes.surfaceKind.array.includes(2)&&hi.attributes.surfaceKind.array.includes(3));
+    hi.dispose();lo.dispose();
+  }
+});
+
+test('crowd palette shader preserves vertex colors and uses the same time reference',()=>{
+  const t={value:0},mat=makeSpectatorMaterial(t,true),shader={uniforms:{},vertexShader:'#include <common>\n#include <color_vertex>\n#include <begin_vertex>'};
+  mat.onBeforeCompile(shader);
+  assert.equal(shader.uniforms.crowdTime,t);
+  assert.match(shader.vertexShader,/attribute vec3 personPants/);
+  assert.match(shader.vertexShader,/vColor\.rgb \*= garment/);
+  assert.match(shader.vertexShader,/transformed\.x \+=/);
+  const scene=new THREE.Scene(),result=addSpectators(scene,[[0,0,0,0,false],[1,0,1,2,true],[120,0,0,1]],rng());
+  assert.equal(result.count,3);assert.equal(result.cells,2);
+  for(const lod of scene.children){
+    assert.ok(lod.isLOD);assert.equal(lod.levels.length,2);
+    for(const {object} of lod.levels)for(const mesh of object.children){
+      assert.equal(mesh.geometry.attributes.personSkin.count,mesh.count);
+      assert.equal(mesh.geometry.attributes.personShirt.count,mesh.count);
+      assert.ok(mesh.boundingSphere.radius>0);
+    }
+  }
+});
+
+// Mock drawing-only canvas operations and asynchronous aerial texture loads.
+// This exercises actual scenery placement in Node, not a substitute circuit.
+globalThis.document={createElement:()=>({width:0,height:0,getContext:()=>new Proxy({},{
+  get:(_,key)=>key==='createLinearGradient'||key==='createRadialGradient'?()=>({addColorStop(){}}):key==='createImageData'||key==='getImageData'?(...a)=>({data:new Uint8ClampedArray(a.at(-1)*a.at(-2)*4)}):()=>{},
+  set:()=>true
+})})};
+test('all race layouts populate real car bays and crowd cells off the driving surface',()=>{
+  const original=THREE.TextureLoader.prototype.load;
+  THREE.TextureLoader.prototype.load=function(){return new THREE.Texture();};
+  try{
+    const years={original:1985,grandprix:1990,revised:1996};
+    for(const layout of Object.keys(LAYOUTS)){
+      const t=new Track(layout),scene=new THREE.Scene(),world=buildScenery(scene,t,years[layout]);
+      const cars=scene.getObjectByName('Period road cars');
+      assert.ok(cars?.isGroup,layout+' no parked cars');
+      const specs=new Map(ROAD_CARS.map(s=>[s.id,s]));
+      let count=0;const types=new Set();
+      const mat=new THREE.Matrix4(),p=new THREE.Vector3(),q=new THREE.Quaternion(),scale=new THREE.Vector3();
+      scene.updateMatrixWorld(true);
+      for(const cell of cars.children)for(const m of cell.levels[0].object.children.filter(m=>m.name.endsWith(' paint'))){
+        const spec=specs.get(m.name.split(' ')[0]);types.add(spec.id);count+=m.count;
+        for(let i=0;i<m.count;i++){
+          m.getMatrixAt(i,mat);mat.premultiply(m.matrixWorld).decompose(p,q,scale);
+          const forward=new THREE.Vector3(0,0,1).applyQuaternion(q);
+          const yaw=Math.atan2(forward.x,forward.z);
+          for(const [x,z] of carFootprint(spec,p.x,p.z,yaw)){
+            assert.ok(onLand(x,z),layout+' parked car in water');
+            assert.ok(t.distTo(x,z)>TRACK_WIDTH/2+2.9,layout+' car protrudes onto racing surface');
+          }
+        }
+      }
+      assert.ok(count>25,layout+' too few parked cars: '+count);
+      assert.ok(types.size>=4,layout+' too little vehicle variety: '+types.size);
+      assert.ok(world.crowd.count>1000);assert.ok(world.crowd.cells>8);
+      scene.updateMatrixWorld(true);
+      for(const lod of scene.children.filter(o=>o.isLOD&&o.name==='Spectator cell'))for(const mesh of lod.levels[0].object.children){
+        for(let i=0;i<mesh.count;i++){
+          mesh.getMatrixAt(i,mat);p.setFromMatrixPosition(mat).applyMatrix4(mesh.matrixWorld);
+          assert.ok(onLand(p.x,p.z),layout+' crowd in water');
+          assert.ok(t.distTo(p.x,p.z)>TRACK_WIDTH/2+1.0,layout+' crowd on road');
+        }
+      }
+      console.log(layout+': '+count+' parked cars, '+types.size+' types, '+world.crowd.count+' spectators in '+world.crowd.cells+' cells');
+    }
+  }finally{THREE.TextureLoader.prototype.load=original;}
+});

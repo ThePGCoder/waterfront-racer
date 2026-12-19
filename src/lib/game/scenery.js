@@ -2,7 +2,6 @@
 // Builds the world: road, kerbs, barriers, fences, ground, harbour, buildings,
 // 1990s waterfront landmarks, trees, hills, start gantry.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TRACK_WIDTH as W, SAMPLES, J, C, LANE, onLand, pointInPoly } from './track.js';
 import { AERIAL, AERIAL_BOUNDS, WATER, BUILDINGS, AERIAL88, COVER88 } from './geodata.js';
 import { TERRAIN_EXTENT, TERRAIN_FAR } from './terrain.js';
@@ -10,6 +9,7 @@ import { makeBuildingClearance } from './buildingClearance.js';
 import { buildTracedCity } from './citybuild.js';
 import { EXTRA_LANDMARKS, REPLACED_TRACES, makeWharfGate, makeWharfCrane } from './waterfrontLandmarks.js';
 import { buildCrowd } from './crowd.js';
+import { chooseRoadCar, carFootprint, addParkedCars } from './periodTraffic.js';
 import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, pohutukawaGeometry, cabbageTreeGeometry, makeSky } from './nature.js';
 
 const S = AERIAL.metresPerPx;
@@ -822,7 +822,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
         [1715, 1530], [1800, 1508], [2000, 1506], [2200, 1512], [2285, 1560], [2298, 1635],
         [2255, 1668], [2120, 1683], [1950, 1688], [1800, 1692], [1742, 1676], [1708, 1620]
       ].map(([u, v]) => PX(u, v));
-      const ring = keepClear(raw);
+      const ring = clearOrNull.nudge(raw);
       const H = 3.2;
       fkDeck = { poly: ring, h: H };
       const shape = new THREE.Shape(ring.map(([x, z]) => new THREE.Vector2(x, z)));
@@ -985,58 +985,17 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
               const b = m + off;
               const x = a * e1[0] + b * e2[0];
               const z = a * e1[1] + b * e2[1];
-              if (!pointInPoly(x, z, ring) || inBuilding(x, z) || T.distTo(x, z) < W / 2 + 6) continue;
-              parked.push([x, z, ang + Math.PI / 2 + (off > MOD / 2 ? Math.PI : 0)]);
+              const spec = chooseRoadCar(year, rand);
+              // Car nose points along the bay depth axis, not across neighbouring bays.
+              const yaw = Math.atan2(e2[0], e2[1]) + (off > MOD / 2 ? Math.PI : 0) + (rand() < .32 ? Math.PI : 0) + (rand() - .5) * .045;
+              if (!carFootprint(spec,x,z,yaw).every(([px,pz]) =>
+                pointInPoly(px,pz,ring) && onLand(px,pz) && !inBuilding(px,pz) && T.distTo(px,pz) > W/2+3)) continue;
+              parked.push({x,z,yaw,spec});
+              // Keep spectators off the parked vehicles.
+              avoid.push({x,z,r:Math.hypot(spec.l,spec.w)/2+.2,special:true});
             }
       }
-      if (parked.length) {
-        // a late-80s saloon: body, bonnet and boot lines, glasshouse (dark), wheels, bumpers, lights
-        const shaded = (g, v) => {
-          const n = g.attributes.position.count;
-          const c = new Float32Array(n * 3).fill(v);
-          g.setAttribute('color', new THREE.BufferAttribute(c, 3));
-          return g.index ? g.toNonIndexed() : g;
-        };
-        const bx = (w, h, d, x, y, z, v) => {
-          const g = new THREE.BoxGeometry(w, h, d);
-          g.translate(x, y, z);
-          return shaded(g, v);
-        };
-        const parts = [
-          bx(1.7, 0.5, 4.35, 0, 0.58, 0, 1), // lower body
-          bx(1.66, 0.12, 1.25, 0, 0.88, 1.5, 1), // bonnet
-          bx(1.66, 0.12, 0.85, 0, 0.88, -1.72, 1), // boot
-          bx(1.5, 0.5, 2.15, 0, 1.15, -0.18, 0.16), // glasshouse
-          bx(1.44, 0.06, 1.9, 0, 1.43, -0.18, 1), // roof skin
-          bx(1.74, 0.16, 0.12, 0, 0.45, 2.2, 0.35), // bumpers
-          bx(1.74, 0.16, 0.12, 0, 0.45, -2.2, 0.35),
-          bx(0.36, 0.13, 0.04, -0.6, 0.68, 2.19, 2.2), // headlamps (bright)
-          bx(0.36, 0.13, 0.04, 0.6, 0.68, 2.19, 2.2),
-          bx(0.4, 0.12, 0.04, -0.58, 0.7, -2.19, 0.9), // tail lamps
-          bx(0.4, 0.12, 0.04, 0.58, 0.7, -2.19, 0.9)
-        ];
-        for (const [x, z] of [[-0.78, 1.35], [0.78, 1.35], [-0.78, -1.32], [0.78, -1.32]]) {
-          const w = new THREE.CylinderGeometry(0.31, 0.31, 0.2, 12);
-          w.rotateZ(Math.PI / 2);
-          w.translate(x, 0.31, z);
-          parts.push(shaded(w, 0.07));
-        }
-        const carG = mergeGeometries(parts, false);
-        const cars = new THREE.InstancedMesh(carG, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.3 }), parked.length);
-        const PAINT = ['#b8b8b2', '#7a1f1f', '#1e3554', '#d8d4c8', '#2f4a32', '#b9a77c', '#5b5f63', '#8c2a1a', '#e8e4da', '#3b2e28'];
-        const m4 = new THREE.Matrix4();
-        const q = new THREE.Quaternion();
-        const up = new THREE.Vector3(0, 1, 0);
-        const one = new THREE.Vector3(1, 1, 1);
-        const col = new THREE.Color();
-        parked.forEach(([x, z, ry], k) => {
-          cars.setMatrixAt(k, m4.compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, ry + (rand() - 0.5) * 0.06), one));
-          cars.setColorAt(k, col.set(PAINT[Math.floor(rand() * PAINT.length)]));
-        });
-        cars.castShadow = true;
-        cars.receiveShadow = true;
-        scene.add(cars);
-      }
+      if (parked.length) addParkedCars(scene, parked, rand);
     }
   }
 

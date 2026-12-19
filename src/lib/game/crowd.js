@@ -1,21 +1,21 @@
 // src/lib/game/crowd.js  [codebase: waterfront-racer]
 // Spectators: a couple of rows behind the fences all round the circuit (thicker at the
 // start and the corners), and along the edge of the raised Frank Kitts Park deck.
-// Two instanced meshes (body tinted by shirt colour, head by skin tone) with a little
-// shader bob so the crowd isn't frozen. Returns { time } — a uniform to advance each frame.
+// Original varied, instanced human meshes with cell-level LOD, independent
+// clothes/skin/hair and subtle movement. Returns { time } for frame updates.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TRACK_WIDTH as W, pointInPoly } from './track.js';
 import { BUILDINGS } from './geodata.js';
+import { EXTRA_LANDMARKS, REPLACED_TRACES } from './waterfrontLandmarks.js';
+import { addSpectators } from './spectators.js';
 
 const MAX = 6500;
-const SHIRTS = ['#f2f2ee', '#1d3f94', '#c8102e', '#111111', '#ffd200', '#2f6b3a', '#7a7f87', '#e86a1c', '#5aa9e6', '#8a2a5a', '#d9c7a0', '#3a3a5a'];
-const SKIN = ['#f1c9a5', '#e0ac85', '#c68863', '#8d5a3b', '#f5d6bd', '#b97a57'];
 
 export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] }) {
-  const spots = []; // [x, y, z, yaw]
+  const spots = []; // [x, y, z, yaw, seated?]
+  const footprints=[...BUILDINGS.filter(b=>!REPLACED_TRACES.has(b.name)),...EXTRA_LANDMARKS];
   const inBuilding = (x, z) =>
-    BUILDINGS.some((b) => (!b.until || year <= b.until) && (b.pts ? pointInPoly(x, z, b.pts) : Math.hypot(x - b.oct[0], z - b.oct[1]) < b.oct[2] + 1.5)) ||
+    footprints.some((b) => (!b.from || year >= b.from) && (!b.until || year <= b.until) && (b.pts ? pointInPoly(x, z, b.pts) : Math.hypot(x - b.oct[0], z - b.oct[1]) < b.oct[2] + 1.5)) ||
     avoid.some((a) => a.special && Math.hypot(a.x - x, a.z - z) < a.r);
   const nearCorner = (d) => T.corners.some((c) => Math.abs(c.sample * T.ds - d) < 55);
   const onDeck = (x, z) => fkDeck && pointInPoly(x, z, fkDeck.poly);
@@ -61,7 +61,8 @@ export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] })
           if (rand() > 0.9) continue;
           const sx = x + t.x * (a + (rand() - 0.5) * 0.3) - n.x * standSide * 0.1;
           const sz = z + t.z * (a + (rand() - 0.5) * 0.3) - n.z * standSide * 0.1;
-          spots.push([sx, h, sz, Math.atan2(p.x - sx, p.z - sz) + (rand() - 0.5) * 0.5]);
+          if(!onLand(sx,sz) || inBuilding(sx,sz) || T.distTo(sx,sz)<W/2+1.6)continue;
+          spots.push([sx, h, sz, Math.atan2(p.x - sx, p.z - sz) + (rand() - 0.5) * 0.35, true]);
         }
       }
     }
@@ -76,16 +77,21 @@ export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] })
     body.castShadow = body.receiveShadow = true;
     scene.add(body);
     // seat rows: blue with a white band every third tier
-    const seatG = new THREE.BoxGeometry(2.0, 0.12, 0.42);
+    const seatG = new THREE.BoxGeometry(2.0, 0.13, 0.42);
     const seatM = new THREE.InstancedMesh(seatG, new THREE.MeshStandardMaterial({ roughness: 0.6 }), seats.length);
     const c = new THREE.Color();
     seats.forEach(([x, h, z, yaw, k], j) => {
-      const back = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).multiplyScalar(-standSide * 0.18);
-      seatM.setMatrixAt(j, m4.compose(new THREE.Vector3(x + back.x, h + 0.06, z + back.z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)));
+      const back = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).multiplyScalar(standSide * 0.10);
+      seatM.setMatrixAt(j, m4.compose(new THREE.Vector3(x + back.x, h + 0.37, z + back.z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)));
       seatM.setColorAt(j, c.set(k % 3 === 2 ? '#e9ecef' : '#1f4fa3'));
     });
     seatM.receiveShadow = true;
-    scene.add(seatM);
+    const brackets = new THREE.InstancedMesh(new THREE.BoxGeometry(1.70,.30,.14), new THREE.MeshStandardMaterial({color:'#757e86',roughness:.84}),seats.length);
+    seats.forEach(([x,h,z,yaw],j)=>{
+      const back=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)).multiplyScalar(standSide*.10);
+      brackets.setMatrixAt(j,m4.compose(new THREE.Vector3(x+back.x,h+.15,z+back.z),q.setFromAxisAngle(up,yaw),new THREE.Vector3(1,1,1)));
+    });
+    scene.add(brackets,seatM);
     // back rail and sponsor boards along the top
     const rail = new THREE.InstancedMesh(new THREE.BoxGeometry(2.04, 1.1, 0.08), new THREE.MeshStandardMaterial({ color: '#1d2f66', roughness: 0.5 }), Math.ceil((STAND.d1 - STAND.d0) / 2));
     let r = 0;
@@ -146,7 +152,7 @@ export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] })
           const x = ex + nx * inset;
           const z = ez + nz * inset;
           const i = T.nearestGlobal(x, z);
-          if (T.distTo(x, z) > 45) continue; // only the edges that overlook the circuit
+          if (!pointInPoly(x,z,ring) || !onLand(x,z) || T.distTo(x, z) > 45 || T.distTo(x,z)<W/2+1.6 || inBuilding(x,z)) continue; // only the edges that overlook the circuit
           spots.push([x, fkDeck.h, z, Math.atan2(T.samples[i].x - x, T.samples[i].z - z) + (rand() - 0.5) * 0.6]);
         }
       }
@@ -155,71 +161,5 @@ export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] })
   while (spots.length > MAX) spots.splice(Math.floor(rand() * spots.length), 1);
   if (!spots.length) return { time: { value: 0 } };
 
-  // geometry: legs (trousers, darker), torso and arms (shirt colour), head (skin) with hair
-  const part = (w, h, d, x, y, z, shade, rz = 0) => {
-    const g = new THREE.BoxGeometry(w, h, d);
-    if (rz) g.rotateZ(rz);
-    g.translate(x, y, z);
-    const n = g.attributes.position.count;
-    g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(n * 3).fill(shade), 3));
-    return g.toNonIndexed ? g : g;
-  };
-  const bodyG = mergeGeometries([
-    part(0.3, 0.86, 0.16, 0, 0.43, 0, 0.26), // legs
-    part(0.36, 0.6, 0.21, 0, 1.12, 0, 1), // torso
-    part(0.56, 0.52, 0.12, 0, 1.08, 0, 0.94) // arms
-  ]);
-  const headG = new THREE.IcosahedronGeometry(0.11, 0);
-  headG.scale(0.92, 1.08, 1);
-  headG.translate(0, 1.56, 0);
-  {
-    const hp = headG.attributes.position;
-    const hc = [];
-    for (let i = 0; i < hp.count; i++) {
-      // hair on top and at the back; face and neck in skin tone
-      const hair = hp.getY(i) > 1.6 || (hp.getZ(i) < -0.04 && hp.getY(i) > 1.5);
-      const v = hair ? 0.22 : 1;
-      hc.push(v, v, v);
-    }
-    headG.setAttribute('color', new THREE.Float32BufferAttribute(hc, 3));
-  }
-
-  const time = { value: 0 };
-  const bob = (m) => {
-    m.onBeforeCompile = (sh) => {
-      sh.uniforms.uTime = time;
-      sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;')
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-          float ph = float(gl_InstanceID) * 1.7313;
-          transformed.y += 0.05 * max(0.0, sin(uTime * (1.6 + mod(ph, 2.3)) + ph));`
-        );
-    };
-    m.customProgramCacheKey = () => 'crowd-bob';
-    return m;
-  };
-  const bodies = new THREE.InstancedMesh(bodyG, bob(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })), spots.length);
-  const heads = new THREE.InstancedMesh(headG, bob(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 })), spots.length);
-  const m4 = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  const sc = new THREE.Vector3();
-  const c = new THREE.Color();
-  spots.forEach(([x, y, z, yaw], k) => {
-    const s = 0.9 + rand() * 0.2;
-    m4.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, yaw), sc.set(s, s, s));
-    bodies.setMatrixAt(k, m4);
-    heads.setMatrixAt(k, m4);
-    bodies.setColorAt(k, c.set(SHIRTS[Math.floor(rand() * SHIRTS.length)]));
-    heads.setColorAt(k, c.set(SKIN[Math.floor(rand() * SKIN.length)]));
-  });
-  bodies.castShadow = false; // thousands of them: shadows cost more than they show
-  bodies.receiveShadow = true;
-  // instanced meshes spread over the whole circuit: never frustum-cull them as one blob
-  bodies.frustumCulled = false;
-  heads.frustumCulled = false;
-  scene.add(bodies, heads);
-  return { time, count: spots.length };
+  return addSpectators(scene,spots,rand);
 }
