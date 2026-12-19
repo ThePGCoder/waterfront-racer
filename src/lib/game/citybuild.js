@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BUILDINGS } from './geodata.js';
-import { mansardBuilding, bandedBrickBuilding } from './heritage.js';
+import { bandedBrickBuilding } from './heritage.js';
+import { createLandmark, LANDMARK_KINDS, EXTRA_LANDMARKS, REPLACED_TRACES, resetLandmarkMaterials } from './waterfrontLandmarks.js';
 
 const BAY_W = 6;
 const BAY_H = 3.6;
@@ -138,7 +139,7 @@ function footprintGeometry(pts, h, wallCol, roofCol) { // h: approximate height,
 }
 
 /** oriented box of a footprint: centre, long-edge length/angle, depth */
-function obb(pts) {
+function obb(pts, preferredAngle) {
   let best = 0;
   let ang = 0;
   for (let i = 0; i < pts.length; i++) {
@@ -150,6 +151,7 @@ function obb(pts) {
       ang = Math.atan2(z1 - z0, x1 - x0);
     }
   }
+  if (preferredAngle !== undefined) ang = preferredAngle;
   const ca = Math.cos(-ang);
   const sa = Math.sin(-ang);
   let minA = Infinity;
@@ -210,6 +212,26 @@ function michaelFowlerCentre(r) {
   const foyer = new THREE.Mesh(new THREE.CylinderGeometry(r - 1.2, r - 1.2, FOYER_H, 48, 1, true), glassMat);
   foyer.position.y = FOYER_H / 2;
   g.add(foyer);
+  // Raised concrete base and the glazed foyer's repeated double-door entrances.
+  const plinthMat = new THREE.MeshStandardMaterial({ color: '#969691', roughness: .9 });
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(r-1.0,r-1.0,.48,48),plinthMat);
+  plinth.position.y=.24;g.add(plinth);
+  const entryFrame = new THREE.MeshStandardMaterial({color:'#9b9d9c',roughness:.42,metalness:.35});
+  const doorGlass = new THREE.MeshStandardMaterial({color:'#26343b',roughness:.2,metalness:.3});
+  const entryParts = {frame:[],glass:[]};
+  for(let i=0;i<8;i++){
+    const a=(i+.5)*Math.PI/4, rad=r-1.06;
+    const transform=(geo,x,y,z)=>{
+      geo.translate(x,y,z);geo.rotateY(a);geo.translate(Math.sin(a)*rad,0,Math.cos(a)*rad);return geo;
+    };
+    for(const x of [-1.36,0,1.36])entryParts.frame.push(transform(new THREE.BoxGeometry(.09,2.85,.16),x,1.88,0));
+    entryParts.frame.push(transform(new THREE.BoxGeometry(2.82,.12,.18),0,3.27,0));
+    for(const x of [-.68,.68])entryParts.glass.push(transform(new THREE.BoxGeometry(1.26,2.62,.08),x,1.86,.04));
+  }
+  for(const [key,parts] of Object.entries(entryParts)){
+    g.add(new THREE.Mesh(mergeGeometries(parts,false),key==='frame'?entryFrame:doorGlass));
+    parts.forEach(p=>p.dispose());
+  }
   // the rounded silver eave and the roof deck behind it
   const metal = new THREE.MeshStandardMaterial({ color: '#b9c0c7', roughness: 0.35, metalness: 0.75 });
   const eave = new THREE.Mesh(new THREE.TorusGeometry(r - 0.2, 1.25, 10, 64), metal);
@@ -306,11 +328,14 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p, y
     scene.add(o);
   };
 
-  for (let b of BUILDINGS) {
+  resetLandmarkMaterials();
+  for (let b of [...BUILDINGS, ...EXTRA_LANDMARKS]) {
+    if (REPLACED_TRACES.has(b.name)) continue;
+    const kind = LANDMARK_KINDS[b.name];
     if (b.until && year > b.until) continue;
     if (b.from && year < b.from) continue;
     const st = STYLES[b.style];
-    if (!nearTrack(b.pts ?? [[b.oct[0], b.oct[1]]])) continue; // only the buildings around this year's circuit
+    if (!b.distant && !kind && !nearTrack(b.pts ?? [[b.oct[0], b.oct[1]]])) continue; // only the buildings around this year's circuit
 
     if (b.oct) {
       const moved = keepClear([[b.oct[0], b.oct[1]]], b.oct[2]);
@@ -322,6 +347,7 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p, y
         const g = michaelFowlerCentre(r);
         g.position.set(x, yAt(x, z), z);
         g.rotation.y = Math.PI / 8;
+        g.name = b.name;
         add(g);
         byName.set(b.name, g);
         continue;
@@ -348,10 +374,10 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p, y
     const cleared = keepClear(b.pts);
     if (!cleared) continue; // the circuit runs through it — leave the photo to show it
     b = { ...b, pts: cleared };
-    const box = obb(b.pts);
+    const box = obb(b.pts, b.frontAngle);
     avoid.push({ x: box.cx, z: box.cz, r: Math.hypot(box.len, box.dep) / 2 + 3 });
 
-    if (b.style === 'bondstore' || b.style === 'banded') {
+    if (kind || b.style === 'banded') {
       // a fitted rectangle can poke back out where the footprint was trimmed: shrink it
       for (let it = 0; it < 4; it++) {
         const e1 = [Math.cos(box.ang), Math.sin(box.ang)];
@@ -382,13 +408,14 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p, y
         }
       }
       // built at the real footprint (no stretching): local x = frontage, local +z = street side
-      const grp =
-        b.style === 'bondstore'
-          ? mansardBuilding({ len: box.len, dep: box.dep, floors: Math.max(2, Math.round((b.h - 6.5) / 3.8)) })
-          : bandedBrickBuilding({ len: box.len, dep: box.dep, floors: Math.max(2, Math.round(b.h / 3.6)) });
+      if (box.len < 3 || box.dep < 3) continue;
+      const grp = kind
+        ? createLandmark(kind, { len: box.len, dep: box.dep, h: b.h })
+        : bandedBrickBuilding({ len: box.len, dep: box.dep, floors: Math.max(2, Math.round(b.h / 3.6)) });
+      grp.name = b.name;
       grp.position.set(box.cx, baseOf(b.pts), box.cz);
       // choose which long side faces the street
-      const [fx, fz] = faceToward(box.cx, box.cz);
+      const [fx, fz] = b.name === 'Railway Station' ? [box.cx, box.cz+100] : faceToward(box.cx, box.cz);
       const nx = -Math.sin(box.ang);
       const nz = Math.cos(box.ang); // one of the two long-side normals
       const facing = (fx - box.cx) * nx + (fz - box.cz) * nz > 0 ? 1 : -1;

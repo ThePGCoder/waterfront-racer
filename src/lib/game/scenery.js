@@ -3,10 +3,12 @@
 // 1990s waterfront landmarks, trees, hills, start gantry.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { TRACK_WIDTH as W, SAMPLES, J, LANE, onLand, pointInPoly } from './track.js';
+import { TRACK_WIDTH as W, SAMPLES, J, C, LANE, onLand, pointInPoly } from './track.js';
 import { AERIAL, AERIAL_BOUNDS, WATER, BUILDINGS, AERIAL88, COVER88 } from './geodata.js';
 import { TERRAIN_EXTENT, TERRAIN_FAR } from './terrain.js';
+import { makeBuildingClearance } from './buildingClearance.js';
 import { buildTracedCity } from './citybuild.js';
+import { EXTRA_LANDMARKS, REPLACED_TRACES, makeWharfGate, makeWharfCrane } from './waterfrontLandmarks.js';
 import { buildCrowd } from './crowd.js';
 import { makeWater, makeRockWall, plantTrees, streetTreeGeometry, pohutukawaGeometry, cabbageTreeGeometry, makeSky } from './nature.js';
 
@@ -736,92 +738,36 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
     // heritage facades face the nearest of Jervois/Customhouse Quay or Cable St
     const face = (x, z) => {
       const a = J(-z / S + AERIAL.u0, 0);
-      return a;
+      const b = C(x / S + AERIAL.v0, 0);
+      return Math.hypot(a[0]-x,a[1]-z) < Math.hypot(b[0]-x,b[1]-z) ? a : b;
     };
-    // push footprints back so they sit behind the barriers and footpath
-    const keepClear = (pts, radius = 0) => {
-      const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
-      const cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
-      return pts.map(([x, z]) => {
-        for (let it = 0; it < 4; it++) {
-          const i = T.nearestGlobal(x, z);
-          const need = W / 2 + 3 + radius;
-          const lat = T.lateral(x, z, i);
-          if (Math.abs(lat) >= need) break;
-          const side = Math.sign(T.lateral(cx, cz, i)) || 1; // stay on the building's own side
-          const n = T.normals[i];
-          const mv = side * need - lat;
-          x += n.x * mv;
-          z += n.z * mv;
-        }
-        return [x, z];
-      });
-    };
-    // after nudging, a footprint the circuit still runs through is dropped (returns null)
-    // Buildings stay on their photo footprint. Where a footprint overlaps the circuit, the
-    // overlapping part is cut off (clipped along the road edge) rather than the building being
-    // slid somewhere it never stood; if most of it would go, it is left out.
-    const need = W / 2 + 2.5;
-    const polyArea = (p) => Math.abs(p.reduce((a, [x, z], i) => a + x * p[(i + 1) % p.length][1] - p[(i + 1) % p.length][0] * z, 0) / 2);
-    const clipHalf = (poly, px, pz, nx, nz, keepSide) => {
-      // keep points with keepSide * ((p - P)·n) >= need
-      const f = ([x, z]) => keepSide * ((x - px) * nx + (z - pz) * nz) - need;
-      const out = [];
-      for (let i = 0; i < poly.length; i++) {
-        const a = poly[i];
-        const b = poly[(i + 1) % poly.length];
-        const fa = f(a);
-        const fb = f(b);
-        if (fa >= 0) out.push(a);
-        if (fa >= 0 !== fb >= 0) {
-          const t = fa / (fa - fb);
-          out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-        }
-      }
-      return out;
-    };
-    const clearOrNull = (pts, radius = 0) => {
-      if (radius) {
-        // round/octagonal buildings stay centred on their footprint; the radius shrinks to
-        // the road edge if needed (the traced outline includes forecourts and roof overhang)
-        const [[x, z]] = pts;
-        const r = Math.min(radius, T.distTo(x, z) - need);
-        return r >= radius * 0.7 ? [[x, z, r]] : null;
-      }
-      const a0 = polyArea(pts);
-      let poly = pts;
-      for (let it = 0; it < 8; it++) {
-        // the worst point of the outline (edges sampled every metre)
-        let worst = null;
-        for (let k = 0; k < poly.length; k++) {
-          const [ax, az] = poly[k];
-          const [bx, bz] = poly[(k + 1) % poly.length];
-          const L = Math.hypot(bx - ax, bz - az) || 1;
-          for (let d = 0; d <= L; d += 1) {
-            const x = ax + ((bx - ax) * d) / L;
-            const z = az + ((bz - az) * d) / L;
-            const dd = T.distTo(x, z);
-            if (dd < need - 0.05 && (!worst || dd < worst.d)) worst = { d: dd, x, z };
-          }
-        }
-        if (!worst) break;
-        const i = T.nearestGlobal(worst.x, worst.z);
-        const p = T.samples[i];
-        const n = T.normals[i];
-        const cx = poly.reduce((a, q) => a + q[0], 0) / poly.length;
-        const cz = poly.reduce((a, q) => a + q[1], 0) / poly.length;
-        const side = Math.sign((cx - p.x) * n.x + (cz - p.z) * n.z) || 1;
-        poly = clipHalf(poly, p.x, p.z, n.x, n.z, side);
-        if (poly.length < 3) return null;
-      }
-      return polyArea(poly) >= 0.35 * a0 ? poly : null;
-    };
-    clearOrNull.nudge = keepClear;
+    const clearOrNull = makeBuildingClearance(T);
     // buildings whose nearest corner is within 130 m of this year's circuit
     const trackPts = T.samples.filter((_, i) => i % 6 === 0);
     const nearTrack = (pts) => pts.some(([x, z]) => trackPts.some((p) => (p.x - x) ** 2 + (p.z - z) ** 2 < 130 * 130));
     const city = buildTracedCity(scene, year, face, clearOrNull, groundY, nearTrack);
     avoid.push(...city.avoid);
+
+    // Cast-iron gates and dockside cranes: original period-style models placed
+    // outside the racing corridor. Exact equipment positions varied by year.
+    const footprints = [...BUILDINGS.filter(b => !REPLACED_TRACES.has(b.name)), ...EXTRA_LANDMARKS]
+      .filter(b => (!b.from || year >= b.from) && (!b.until || year <= b.until));
+    const occupied = (x,z) => footprints.some(b => b.pts ? pointInPoly(x,z,b.pts) : Math.hypot(x-b.oct[0],z-b.oct[1]) < b.oct[2]);
+    const wharfProp = (factory, x, z, ry, radius) => {
+      // Keep the whole prop's base on dry ground outside the barriers and buildings.
+      for (const [dx,dz] of [[0,0],[radius,0],[-radius,0],[0,radius],[0,-radius]]) {
+        if (!onLand(x+dx,z+dz) || T.distTo(x+dx,z+dz) < W/2+3 || occupied(x+dx,z+dz)) return;
+      }
+      const obj=factory();
+      obj.position.set(x,groundY(x,z),z);obj.rotation.y=ry;scene.add(obj);
+      avoid.push({x,z,r:radius+1});
+    };
+    for(const [x,z,ry] of [[-61,-403,.2],[-68,-510,.2],[-53,-584,.5],[-20,-649,.6],[8,-704,.3],[106,-856,.35],[46,113,-.6]]) {
+      wharfProp(makeWharfGate,x,z,ry,3);
+    }
+    for(const [x,z,ry] of [[22,-399,0],[15,-276,0],[66,-519,0],[141,-810,-.4],[257,119,-.8],[571,226,-.55]]) {
+      wharfProp(makeWharfCrane,x,z,ry,2.6);
+    }
 
     // Harbour House: the green-and-gold shield on the roof, facing the harbour and the circuit
     const bp = city.byName.get('Harbour House');
@@ -992,7 +938,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
       });
       const padMat = new THREE.MeshStandardMaterial({ map: bayTex, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
       const inBuilding = (x, z) =>
-        BUILDINGS.some((b) => (!b.until || year <= b.until) && (b.pts ? pointInPoly(x, z, b.pts) : Math.hypot(x - b.oct[0], z - b.oct[1]) < b.oct[2] + 1));
+        footprints.some((b) => (!b.until || year <= b.until) && (b.pts ? pointInPoly(x, z, b.pts) : Math.hypot(x - b.oct[0], z - b.oct[1]) < b.oct[2] + 1));
       const parked = [];
       for (const cp of CARPARKS) {
         if (cp.until && year > cp.until) continue;
