@@ -6,7 +6,8 @@ import { TRACK_WIDTH as W, SAMPLES, J, C, LANE, onLand, pointInPoly } from './tr
 import { AERIAL, AERIAL_BOUNDS, WATER, AERIAL88, COVER88 } from './geodata.js';
 import { TERRAIN_EXTENT, TERRAIN_FAR } from './terrain.js';
 import { makeBuildingClearance } from './buildingClearance.js';
-import { makeSatelliteMask, makeGroundGrain, prepareGround, cleanGroundMaterial, buildReconstructedStreets, buildParkPaths } from './groundSurfaces.js';
+import { makeSatelliteMask, makeGroundGrain, prepareGround, cleanGroundMaterial, buildReconstructedStreets } from './groundSurfaces.js';
+import { buildFrankKittsPark } from './frankKittsPark.js';
 import { buildTracedCity } from './citybuild.js';
 import { activeBuildings, makeWharfGate, makeWharfCrane } from './waterfrontLandmarks.js';
 import { freightContainer, forklift, flatbedTruck, telegraphPole, streetSign, yachtFleet, tePapaWorksite } from './chaffersScenery.js';
@@ -870,97 +871,8 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
       scene.add(frame);
     }
 
-    // --- Frank Kitts Park (1990): lawns and paths on a deck over its carpark, with
-    //     retaining walls dropping to the promenade and the lagoon
-    if (Y.frankKitts) {
-      const raw = [
-        [1715, 1530], [1800, 1508], [2000, 1506], [2200, 1512], [2285, 1560], [2298, 1635],
-        [2255, 1668], [2120, 1683], [1950, 1688], [1800, 1692], [1742, 1676], [1708, 1620]
-      ].map(([u, v]) => PX(u, v));
-      const ring = clearOrNull.nudge(raw);
-      const H = 3.2;
-      fkDeck = { poly: ring, h: H };
-      const shape = new THREE.Shape(ring.map(([x, z]) => new THREE.Vector2(x, z)));
-      const sp = shape.getPoints();
-      const pos = [];
-      const uv = [];
-      for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(sp, [])) {
-        const up = (sp[c].x - sp[a].x) * (sp[b].y - sp[a].y) - (sp[b].x - sp[a].x) * (sp[c].y - sp[a].y) > 0;
-        for (const k of up ? [a, b, c] : [a, c, b]) {
-          pos.push(sp[k].x, H, sp[k].y);
-          uv.push(...photo.uvOf(sp[k].x, sp[k].y));
-        }
-      }
-      const top = new THREE.BufferGeometry();
-      top.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      top.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-      top.computeVertexNormals();
-      const deck = new THREE.Mesh(top, new THREE.MeshStandardMaterial({ map: photo.map, roughness: 1, color: '#e4e2dc' }));
-      deck.name="Frank Kitts Park lawn";
-      attachGround(deck,null,true);
-      const paths=buildParkPaths(ring,H,grain);scene.add(paths);photo.extras.push(paths);
-      deck.receiveShadow = true;
-      scene.add(deck);
-
-      // retaining walls: board-marked concrete with joints every 3 m, a coping on top
-      const wallTex = canvasTex(128, 64, (c, w, h) => {
-        c.fillStyle = '#b9b4a8';
-        c.fillRect(0, 0, w, h);
-        for (let y = 0; y < h; y += 4) {
-          c.fillStyle = `rgba(0,0,0,${0.03 + ((y * 7) % 5) * 0.012})`;
-          c.fillRect(0, y, w, 2);
-        }
-        c.fillStyle = 'rgba(0,0,0,0.28)';
-        c.fillRect(0, 0, 2, h);
-        c.fillStyle = 'rgba(60,70,60,0.25)'; // weathering at the foot
-        c.fillRect(0, h - 10, w, 10);
-      });
-      const wpos = [];
-      const wuv = [];
-      let run = 0;
-      const rail = [];
-      for (let i = 0; i < ring.length; i++) {
-        const [x0, z0] = ring[i];
-        const [x1, z1] = ring[(i + 1) % ring.length];
-        const L = Math.hypot(x1 - x0, z1 - z0);
-        wpos.push(x0, 0, z0, x1, 0, z1, x1, H, z1, x0, 0, z0, x1, H, z1, x0, H, z0);
-        const u0 = run / 3;
-        const u1 = (run + L) / 3;
-        wuv.push(u0, 1, u1, 1, u1, 0, u0, 1, u1, 0, u0, 0);
-        run += L;
-        // railings along the harbour and lagoon edges (where the drop faces the water/promenade)
-        const [mu, mv] = [-(z0 + z1) / 2 / S + AERIAL.u0, (x0 + x1) / 2 / S + AERIAL.v0];
-        if (mv > 1600 || mu < 1760) rail.push([x0, z0, x1, z1, L]);
-      }
-      const wg = new THREE.BufferGeometry();
-      wg.setAttribute('position', new THREE.Float32BufferAttribute(wpos, 3));
-      wg.setAttribute('uv', new THREE.Float32BufferAttribute(wuv, 2));
-      wg.computeVertexNormals();
-      const walls = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.95, side: THREE.DoubleSide }));
-      walls.castShadow = true;
-      walls.receiveShadow = true;
-      scene.add(walls);
-      const coping = lmMat('#d9d5cb');
-      const railMat = lmMat('#3d4a52', 0.5, 0.6);
-      const posts = [];
-      ring.forEach(([x0, z0], i) => {
-        const [x1, z1] = ring[(i + 1) % ring.length];
-        const len = Math.hypot(x1 - x0, z1 - z0);
-        addMesh(new THREE.BoxGeometry(0.5, 0.25, len + 0.4), coping, (x0 + x1) / 2, H + 0.12, (z0 + z1) / 2, Math.atan2(x1 - x0, z1 - z0)).castShadow = false;
-      });
-      for (const [x0, z0, x1, z1, L] of rail) {
-        const ry = Math.atan2(x1 - x0, z1 - z0);
-        addMesh(new THREE.BoxGeometry(0.06, 0.06, L), railMat, (x0 + x1) / 2, H + 1.1, (z0 + z1) / 2, ry).castShadow = false;
-        addMesh(new THREE.BoxGeometry(0.04, 0.04, L), railMat, (x0 + x1) / 2, H + 0.6, (z0 + z1) / 2, ry).castShadow = false;
-        for (let d = 0; d <= L; d += 2) posts.push([x0 + ((x1 - x0) * d) / L, z0 + ((z1 - z0) * d) / L]);
-      }
-      if (posts.length) {
-        const pm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 1.0, 0.06), railMat, posts.length);
-        const m4 = new THREE.Matrix4();
-        posts.forEach(([x, z], k) => pm.setMatrixAt(k, m4.makeTranslation(x, H + 0.6, z)));
-        scene.add(pm);
-      }
-    }
+    // Original park architecture is rendered in both ground modes.
+    if (Y.frankKitts) fkDeck=buildFrankKittsPark(scene,T,clearOrNull,rand);
 
     // --- open-air carparks: concrete with painted bays and parked cars
     {
@@ -1080,7 +992,6 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
     const groups = [
       // [u0, u1, v0, v1, count, kind] in aerial px
       [950, 1240, 1480, 1630, 26, 'street'], // verges at the Jervois / Cable St junction
-      [1780, 2290, 1505, 1690, Y.frankKitts ? 40 : 0, 'park'], // Frank Kitts Park
       [1300, 1450, 1590, 1820, 10, 'park'], // lawn beside the lagoon
       [1400, 1620, 1120, 1440, 6, 'street'], // Civic Square
       [4350, 4925, 1050, 1550, 60, 'park'], // Parliament grounds
@@ -1093,7 +1004,8 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
         const [x, z] = PX(u0 + rand() * (u1 - u0), v0 + rand() * (v1 - v0));
         if (!onLand(x, z) || T.distTo(x, z) < W / 2 + (kind === 'park' ? 7 : 4.5)) continue;
         if (avoid.some((a) => Math.hypot(a.x - x, a.z - z) < a.r)) continue;
-        (kind === 'park' ? park : street).push([x, z, 0.8 + rand() * 0.4, fkDeck && pointInPoly(x, z, fkDeck.poly) ? fkDeck.h : 0]);
+        if(fkDeck&&pointInPoly(x,z,fkDeck.poly))continue;
+        (kind === 'park' ? park : street).push([x, z, 0.8 + rand() * 0.4, groundY(x,z)]);
         k++;
       }
     }

@@ -18,6 +18,8 @@ export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] })
     avoid.some((a) => a.special && Math.hypot(a.x - x, a.z - z) < a.r);
   const nearCorner = (d) => T.corners.some((c) => Math.abs(c.sample * T.ds - d) < 55);
   const onDeck = (x, z) => fkDeck && pointInPoly(x, z, fkDeck.poly);
+  const parkHeight = (x,z) => onDeck(x,z) ? (fkDeck.heightAt?.(x,z)??fkDeck.h) : 0;
+  const parkClear = (x,z) => !onDeck(x,z) || (fkDeck.seatHeight?.(x,z)==null && !(fkDeck.blocked??[]).some(p=>Math.hypot(x-p.x,z-p.z)<p.r));
 
   // --- main grandstand on the start straight (like the 1991 photo: open blue-and-white tiers
   // behind the fence, packed). Built on whichever side of the straight has room.
@@ -125,7 +127,8 @@ export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] })
         const x = p.x + n.x * lat + t.x * along;
         const z = p.z + n.z * lat + t.z * along;
         if (!onLand(x, z) || T.distTo(x, z) < W / 2 + 1.6 || inBuilding(x, z)) continue;
-        const y = onDeck(x, z) ? fkDeck.h : 0;
+        if(!parkClear(x,z))continue;
+        const y = parkHeight(x,z);
         spots.push([x, y, z, Math.atan2(p.x - x, p.z - z) + (rand() - 0.5) * 0.8]);
       }
   }
@@ -152,11 +155,13 @@ export function buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid = [] })
           const z = ez + nz * inset;
           const i = T.nearestGlobal(x, z);
           if (!pointInPoly(x,z,ring) || !onLand(x,z) || T.distTo(x, z) > 45 || T.distTo(x,z)<W/2+1.6 || inBuilding(x,z)) continue; // only the edges that overlook the circuit
-          spots.push([x, fkDeck.h, z, Math.atan2(T.samples[i].x - x, T.samples[i].z - z) + (rand() - 0.5) * 0.6]);
+          if(!parkClear(x,z))continue;
+          spots.push([x, parkHeight(x,z), z, Math.atan2(T.samples[i].x - x, T.samples[i].z - z) + (rand() - 0.5) * 0.6]);
         }
       }
     }
   }
+  if(fkDeck?.seatSlots)spots.push(...fkDeck.seatSlots.filter(([x,,z])=>onLand(x,z)&&T.distTo(x,z)>W/2+2.2));
   while (spots.length > MAX) spots.splice(Math.floor(rand() * spots.length), 1);
   if (!spots.length) return { time: { value: 0 } };
 

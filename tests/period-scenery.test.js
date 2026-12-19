@@ -130,8 +130,35 @@ test('all race layouts populate real car bays and crowd cells off the driving su
       assert.equal(outer.material,historicOuter);
       world.setPhoto(false);
       assert.ok(streets.visible&&g93.material.map.isDataTexture&&g88.material.map.isDataTexture);
+      const park=scene.getObjectByName('Frank Kitts Park reconstructed 1990');
       const deck=scene.getObjectByName('Frank Kitts Park lawn');
-      if(years[layout]>=1990){assert.ok(deck?.material.map.isDataTexture);assert.ok(scene.getObjectByName('Frank Kitts Park walkways')?.visible);}
+      if(years[layout]>=1990){
+        assert.ok(deck?.material.map.isDataTexture);
+        assert.ok(scene.getObjectByName('Frank Kitts Park walkways')?.visible);
+        assert.equal(park.userData.seatRows,6);
+        assert.ok(park.userData.seatSlots>140,'curved seating must have spectators');
+        assert.ok(park.userData.trees>=12,'park needs its tree plantings');
+        const trees=scene.getObjectByName('Frank Kitts Park trees');
+        assert.equal(trees.children.reduce((n,m)=>n+m.count,0),park.userData.trees);
+        const seats=scene.getObjectByName('Frank Kitts Park amphitheatre seating');
+        const seatBounds=new THREE.Box3().setFromObject(seats);
+        assert.ok(seatBounds.max.y-seatBounds.min.y>3,'raised seating');
+        const pt=new THREE.Vector3();
+        park.updateMatrixWorld(true);
+        park.traverse(m=>{
+          if(!m.isMesh||m.isInstancedMesh)return;
+          const a=m.geometry.attributes.position;
+          assert.ok(a.array.every(Number.isFinite));
+          for(let i=0;i<a.count;i+=Math.max(1,Math.floor(a.count/300))){
+            pt.fromBufferAttribute(a,i).applyMatrix4(m.matrixWorld);
+            assert.ok(t.distTo(pt.x,pt.z)>TRACK_WIDTH/2,layout+' park intrudes on circuit');
+          }
+        });
+        world.setPhoto(true);
+        assert.equal(scene.getObjectByName(park.name),park);
+        assert.ok(park.visible&&seats.visible&&trees.visible,'park detail remains in original aerial mode');
+        world.setPhoto(false);
+      }else assert.equal(park,undefined,'1990 redevelopment should not exist in 1985');
 
       const fleet=scene.getObjectByName('Clyde Quay yacht fleet');
       assert.ok(fleet?.userData.count>20&&fleet.children.length<10);
@@ -199,4 +226,19 @@ test('Chaffers dock props and the construction stages have substantial original 
   assert.ok(triangles(stages[2])<triangles(stages[3]));
   assert.ok(new THREE.Box3().setFromObject(stages[0]).max.y<3);
   assert.ok(new THREE.Box3().setFromObject(stages[3]).max.y>40);
+});
+
+
+test('native and street trees have branching, shaded irregular canopies within a bounded triangle budget',async()=>{
+  const {pohutukawaGeometry,cabbageTreeGeometry,streetTreeGeometry}=await import('../src/lib/game/nature.js');
+  for(const make of [pohutukawaGeometry,cabbageTreeGeometry,streetTreeGeometry]){
+    const g=make(rng(1990));g.computeBoundingBox();
+    assert.ok(g.boundingBox.max.y>4&&g.boundingBox.max.y<9);
+    assert.ok(g.boundingBox.min.y<.1);
+    assert.ok(g.boundingBox.max.x-g.boundingBox.min.x>2);
+    assert.ok(g.attributes.normal.array.every(Number.isFinite));
+    assert.equal(g.attributes.color.count,g.attributes.position.count);
+    assert.ok(g.attributes.position.count/3>800&&g.attributes.position.count/3<10000);
+    g.dispose();
+  }
 });
