@@ -4,7 +4,9 @@ import * as THREE from 'three';
 import { ROAD_CARS, chooseRoadCar, carFootprint, createRoadCarGeometry } from '../src/lib/game/periodTraffic.js';
 import { POSES, createSpectatorGeometry, makeSpectatorMaterial, addSpectators } from '../src/lib/game/spectators.js';
 import { buildScenery } from '../src/lib/game/scenery.js';
-import { Track, TRACK_WIDTH, onLand, LAYOUTS } from '../src/lib/game/track.js';
+import { activeBuildings } from '../src/lib/game/waterfrontLandmarks.js';
+import { pitReserved } from '../src/lib/game/pitlane.js';
+import { Track, TRACK_WIDTH, onLand, pointInPoly, LAYOUTS } from '../src/lib/game/track.js';
 
 function rng(seed=1987){return()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32);}
 const boundsOf=parts=>Object.values(parts).reduce((b,g)=>b.union(g.boundingBox),new THREE.Box3());
@@ -40,8 +42,9 @@ test('spectator poses use human dimensions and simplified distant meshes',()=>{
     const hi=createSpectatorGeometry(pose,true),lo=createSpectatorGeometry(pose,false);
     hi.computeBoundingBox();lo.computeBoundingBox();
     assert.ok(hi.boundingBox.min.y>=-.03);
-    assert.ok(hi.boundingBox.max.y>(pose==='seated'?1.25:1.60));
-    assert.ok(hi.boundingBox.max.y<(pose==='seated'?1.45:1.95));
+    const seated=pose==='seated'||pose==='childSeated',child=pose.startsWith('child');
+    assert.ok(hi.boundingBox.max.y>(seated?(child?1.15:1.25):(child?1.45:1.60)));
+    assert.ok(hi.boundingBox.max.y<(seated?1.45:1.95));
     assert.ok(hi.attributes.position.count/3<900);
     assert.ok(lo.attributes.position.count/3<230);
     assert.ok(hi.attributes.surfaceKind.array.includes(0)&&hi.attributes.surfaceKind.array.includes(1)&&hi.attributes.surfaceKind.array.includes(2)&&hi.attributes.surfaceKind.array.includes(3));
@@ -196,13 +199,33 @@ test('all race layouts populate real car bays and crowd cells off the driving su
       }
       assert.ok(count>25,layout+' too few parked cars: '+count);
       assert.ok(types.size>=4,layout+' too little vehicle variety: '+types.size);
-      assert.ok(world.crowd.count>1000);assert.ok(world.crowd.cells>8);
+      assert.ok(world.crowd.count>{original:2945,grandprix:5382,revised:6500}[layout]);
+      assert.ok(world.crowd.children>100);
+      assert.ok(world.crowd.cells>8);
+      const stands=scene.getObjectByName('Open-air pit straight grandstand');
+      assert.ok(stands?.userData.modules>0,layout+' missing safe grandstand');
+      const buildings=activeBuildings(years[layout]);
+      const pt=new THREE.Vector3(),inst=new THREE.Matrix4();
+      for(const mesh of stands.children)for(let n=0;n<mesh.count;n++){
+        mesh.getMatrixAt(n,inst);
+        const a=mesh.geometry.attributes.position;
+        for(let i=0;i<a.count;i++){
+          pt.fromBufferAttribute(a,i).applyMatrix4(inst);
+          assert.ok(onLand(pt.x,pt.z)&&t.distTo(pt.x,pt.z)>TRACK_WIDTH/2);
+          assert.ok(!pitReserved(world.pit,t,pt.x,pt.z),layout+' stand inside pit lane');
+          assert.ok(!buildings.some(b=>b.pts?pointInPoly(pt.x,pt.z,b.pts):Math.hypot(pt.x-b.oct[0],pt.z-b.oct[1])<b.oct[2]),layout+' stand inside building');
+        }
+      }
+      assert.equal(scene.getObjectByName('Temporary Jervois Quay pit lane')?.userData.bays,6);
+      assert.ok(scene.getObjectByName('Trackside fence posts')?.count>0);
       scene.updateMatrixWorld(true);
       for(const lod of scene.children.filter(o=>o.isLOD&&o.name==='Spectator cell'))for(const mesh of lod.levels[0].object.children){
         for(let i=0;i<mesh.count;i++){
           mesh.getMatrixAt(i,mat);p.setFromMatrixPosition(mat).applyMatrix4(mesh.matrixWorld);
           assert.ok(onLand(p.x,p.z),layout+' crowd in water');
           assert.ok(t.distTo(p.x,p.z)>TRACK_WIDTH/2+1.0,layout+' crowd on road');
+          assert.ok(!pitReserved(world.pit,t,p.x,p.z),layout+' crowd in pit lane');
+          assert.ok(!buildings.some(b=>b.pts?pointInPoly(p.x,p.z,b.pts):Math.hypot(p.x-b.oct[0],p.z-b.oct[1])<b.oct[2]),layout+' crowd inside building');
         }
       }
       console.log(layout+': '+count+' parked cars, '+types.size+' types, '+world.crowd.count+' spectators in '+world.crowd.cells+' cells');

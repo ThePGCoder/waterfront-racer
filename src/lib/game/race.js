@@ -5,10 +5,8 @@
 //  • Fuel: the car is fuelled for the race distance plus a margin, up to a full tank (about six laps
 //    of the Grand Prix circuit), so long races need a stop. Empty = the engine cuts out.
 //  • Tyres: each corner wears with speed and sliding; worn tyres lose up to 20% grip.
-//  • Pit box: painted at the side of the road before the line. Stop in it and the crew refuel,
-//    change tyres and patch up damage; the time depends on how much work there is.
+//  • Pit-lane placement and staged crew service live in pitlane.js.
 import * as THREE from 'three';
-import { TRACK_WIDTH as W } from './track.js';
 
 export const CONDITIONS = {
   fine: { label: 'Fine and sunny', temp: '21°C', grip: 1, wear: 1, sky: '#a9c4d6', fog: '#c3d4de', fogFar: 26000, sun: 2.4, hemi: 1.25, exposure: 1.05, rain: 0, weight: 0.4 },
@@ -34,45 +32,6 @@ const GP_LENGTH = 3180;
 
 /** fuel to start with: the race distance plus 15%, at most a full tank */
 export const startFuel = (laps, trackLength) => Math.min(TANK, ((FUEL_PER_LAP_GP * trackLength) / GP_LENGTH) * laps * 1.15 + 4);
-
-/** where the pit box is: distance along the lap and the lateral band (inside the road edge) */
-export function pitBox(T) {
-  const d1 = T.length - 95;
-  return { d0: d1 - 16, d1, side: -1, lat0: W / 2 - 3.6, lat1: W / 2 - 0.4 };
-}
-
-/** yellow pit box painted on the road */
-export function buildPitBox(scene, T) {
-  const B = pitBox(T);
-  const g = new THREE.Group();
-  const paint = new THREE.MeshBasicMaterial({ color: '#ffd200', polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -30 });
-  const white = new THREE.MeshBasicMaterial({ color: '#ffffff', polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -30 });
-  const strip = (d0, d1, l0, l1, mat) => {
-    const pos = [];
-    const steps = Math.max(1, Math.ceil((d1 - d0) / 2));
-    for (let k = 0; k < steps; k++) {
-      const a = d0 + ((d1 - d0) * k) / steps;
-      const b = d0 + ((d1 - d0) * (k + 1)) / steps;
-      const p = [T.pointAt(a, B.side * l0), T.pointAt(a, B.side * l1), T.pointAt(b, B.side * l1), T.pointAt(b, B.side * l0)].map((v) => [v.x, 0.06, v.z]);
-      pos.push(...p[0], ...p[1], ...p[2], ...p[0], ...p[2], ...p[3]);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const m = new THREE.Mesh(geo, mat);
-    m.material.side = THREE.DoubleSide;
-    g.add(m);
-  };
-  const t = 0.25;
-  strip(B.d0, B.d1, B.lat0, B.lat0 + t, paint);
-  strip(B.d0, B.d1, B.lat1 - t, B.lat1, paint);
-  strip(B.d0, B.d0 + t, B.lat0, B.lat1, paint);
-  strip(B.d1 - t, B.d1, B.lat0, B.lat1, paint);
-  // "PIT" chevrons leading in
-  for (let k = 1; k <= 4; k++) strip(B.d0 - k * 9, B.d0 - k * 9 + 0.5, B.lat0, B.lat1, white);
-  g.name = 'pit box';
-  scene.add(g);
-  return B;
-}
 
 /** falling rain streaks around the camera */
 export class Rain {

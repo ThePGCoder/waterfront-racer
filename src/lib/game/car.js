@@ -4,6 +4,7 @@
 // onto the body sides. Also: per-model handling + the player physics.
 import * as THREE from 'three';
 import { TRACK_WIDTH } from './track.js';
+import { pitBounds, PIT_SPEED } from './pitlane.js';
 
 // ---------------------------------------------------------------------------
 // Model definitions. Profile coords: x = metres along the car (front +),
@@ -744,6 +745,7 @@ export class PlayerCar {
     this.x = x;
     this.z = z;
     this.h = h;
+    this.inPit=false;
     this.clearMotion();
     this.idx = this.T.nearestGlobal(x, z);
   }
@@ -754,6 +756,7 @@ export class PlayerCar {
     this.x = p.x;
     this.z = p.z;
     this.h = Math.atan2(t.x, t.z);
+    this.inPit=false;
     this.clearMotion();
   }
 
@@ -846,6 +849,7 @@ export class PlayerCar {
     this.vx = nfx * vf - nfz * vl;
     this.vz = nfz * vf + nfx * vl;
 
+    if(this.inPit){const v=Math.hypot(this.vx,this.vz);if(v>PIT_SPEED){this.vx*=PIT_SPEED/v;this.vz*=PIT_SPEED/v;}}
     this.x += this.vx * dt;
     this.z += this.vz * dt;
 
@@ -860,10 +864,12 @@ export class PlayerCar {
     this.lastHit = 0;
     const lat = T.lateral(this.x, this.z, this.idx);
     const lim = TRACK_WIDTH / 2 + 0.4 - HALF_W;
-    if (Math.abs(lat) > lim) {
-      const s = Math.sign(lat);
+    const bounds=T.pit?pitBounds(T.pit,T,this.dist,lat,this.inPit,HALF_W):{min:-lim,max:lim,inPit:false};
+    this.inPit=bounds.inPit;
+    if (lat>bounds.max||lat<bounds.min) {
+      const s=lat>bounds.max?1:-1;
       const n = T.normals[this.idx];
-      const push = (Math.abs(lat) - lim) * s;
+      const push = lat-(s>0?bounds.max:bounds.min);
       this.x -= n.x * push;
       this.z -= n.z * push;
       const vn = this.vx * n.x + this.vz * n.z;

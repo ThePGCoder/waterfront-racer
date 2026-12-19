@@ -107,8 +107,8 @@ export class AICar {
     // speed (a car can't slide sideways while crawling)
     const prevOff = this.off;
     if (racing) {
-      const maxRate = 0.1 + this.v * 0.09; // m/s of lateral movement
-      const want = (wantOff - this.off) * 1.1;
+      const maxRate = this.pitPhase ? Math.min(3.0,.2+this.v*.35) : 0.1 + this.v * 0.09; // m/s of lateral movement
+      const want = (wantOff - this.off) * (this.pitPhase ? 2.6 : 1.1);
       this.off += Math.max(-maxRate, Math.min(maxRate, want)) * dt;
     }
     this.dist += this.v * dt;

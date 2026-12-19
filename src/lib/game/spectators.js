@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-export const POSES = ['relaxed','folded','cheering','leaning','seated','cap'];
+export const POSES = ['relaxed','folded','cheering','leaning','seated','cap','child','childSeated'];
 const SHIRTS=['#dad6c9','#cbcbd0','#414e65','#344768','#773c37','#9d342d','#254c44','#62513b','#3b3c40','#805b68','#c59d4e','#7795a5','#576c80','#a9a495','#7a838f','#536c49','#e0d6bd','#232b38'];
 const PANTS=['#34465b','#455b74','#51647d','#40403d','#282c31','#74654f','#696357','#9a9384','#354c43','#535054'];
 const SKINS=['#eac5a6','#dca782','#b98460','#965f44','#6d4937','#f1cfb8','#c29774','#8d6047','#d7b094'];
@@ -12,6 +12,8 @@ const pick=(list,rand)=>list[Math.floor(rand()*list.length)];
 
 // Part mask: 0=shirt, 1=trousers, 2=skin, 3=hair, 4=fixed colour.
 export function createSpectatorGeometry(pose='relaxed',detailed=true){
+  const child=pose==='child'||pose==='childSeated';
+  if(child)pose=pose==='childSeated'?'seated':'relaxed';
   const parts=[], sides=detailed?7:5, color=new THREE.Color();
   function add(g,kind,shade='#ffffff'){
     const flat=g.index?g.toNonIndexed():g;if(g!==flat)g.dispose();
@@ -106,7 +108,9 @@ export function createSpectatorGeometry(pose='relaxed',detailed=true){
     const g=new THREE.TorusGeometry(.060,.012,4,9);
     g.rotateX(Math.PI/2);g.translate(0,shoulder+.035,neckZ);add(g,0,'#bdbdbd');
   }
-  const result=mergeGeometries(parts,false);parts.forEach(p=>p.dispose());result.computeBoundingSphere();return result;
+  const result=mergeGeometries(parts,false);parts.forEach(p=>p.dispose());
+  if(child){const pos=result.attributes.position,norm=result.attributes.normal;const neck=shoulder+.075;for(let i=0;i<pos.count;i++){const y=pos.getY(i);const isHead=y>neck;pos.setXYZ(i,pos.getX(i)*(isHead?1.13:.86),y<hip?y*.80:hip*.80+(y-hip)*(isHead?1.0:.95),pos.getZ(i)*(isHead?1.1:.88));}pos.needsUpdate=true;result.computeVertexNormals();}
+  result.computeBoundingSphere();return result;
 }
 
 // Single material per LOD, four palette attributes per instance.
@@ -145,11 +149,13 @@ export function addSpectators(scene,spots,rand){
   // Small world-space cells let Three cull unseen rows and use the simpler model
   // far away. Even the mirror uses the appropriate LOD, without per-frame CPU loops.
   const CELL=78, cells=new Map();
-  for(const [x,y,z,yaw,seated=false] of spots){
+  let children=0;
+  for(const [x,y,z,yaw,seated=false,age=null] of spots){
     const i=Math.floor(x/CELL),j=Math.floor(z/CELL), key=i+','+j;
     if(!cells.has(key))cells.set(key,{x:(i+.5)*CELL,z:(j+.5)*CELL,people:[]});
-    const pose=seated?'seated':pick(['relaxed','relaxed','folded','cheering','leaning','cap'],rand);
-    const scale=.91+rand()*.16;
+    const child=age==='child';if(child)children++;
+    const pose=child?(seated?'childSeated':'child'):seated?'seated':pick(['relaxed','relaxed','folded','cheering','leaning','cap'],rand);
+    const scale=child?.58+rand()*.25:.91+rand()*.16;
     cells.get(key).people.push({x,y,z,yaw,pose,scale,width:.90+rand()*.20,shirt:pick(SHIRTS,rand),pants:pick(PANTS,rand),skin:pick(SKINS,rand),hair:pick(HAIRS,rand),phase:rand()*Math.PI*2});
   }
   const m=new THREE.Matrix4(),q=new THREE.Quaternion(),up=new THREE.Vector3(0,1,0),s=new THREE.Vector3(),c=new THREE.Color();
@@ -167,7 +173,8 @@ export function addSpectators(scene,spots,rand){
         const phase=new Float32Array(people.length);
         const mesh=new THREE.InstancedMesh(geo,materials[level],people.length);mesh.name='Spectators '+pose;
         people.forEach((p,i)=>{
-          m.compose(new THREE.Vector3(p.x-cell.x,p.y,p.z-cell.z),q.setFromAxisAngle(up,p.yaw),s.set(p.scale*p.width,p.scale,p.scale));mesh.setMatrixAt(i,m);
+          const seatLift=p.pose==='childSeated'?.48-.384*p.scale:p.pose==='seated'?.48*(1-p.scale):0;
+          m.compose(new THREE.Vector3(p.x-cell.x,p.y+seatLift,p.z-cell.z),q.setFromAxisAngle(up,p.yaw),s.set(p.scale*p.width,p.scale,p.scale));mesh.setMatrixAt(i,m);
           for(const a of Object.keys(arrays)){c.set(p[a.toLowerCase()]);arrays[a].set([c.r,c.g,c.b],i*3);}
           phase[i]=p.phase;
         });
@@ -180,5 +187,5 @@ export function addSpectators(scene,spots,rand){
     scene.add(lod);
   }
   for(const map of models)for(const geometry of map.values())geometry.dispose();
-  return {time,count:spots.length,cells:cells.size};
+  return {time,count:spots.length,cells:cells.size,children};
 }

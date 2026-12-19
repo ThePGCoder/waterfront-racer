@@ -10,7 +10,8 @@ import { AudioEngine } from './audio.js';
 import { Track, layoutForYear, SAMPLES, TRACK_WIDTH } from './track.js';
 import { DamageFX, makeDeformable, repair } from './damage.js';
 import { SkidMarks } from './skids.js';
-import { CONDITIONS, pickConditions, startFuel, buildPitBox, Rain, TANK, FUEL_PER_LAP_GP } from './race.js';
+import { CONDITIONS, pickConditions, startFuel, Rain, FUEL_PER_LAP_GP } from './race.js';
+import { pitS, pitPosition, pitWidth, PIT_SPEED, pitServicePlan, advancePitService, makePitCrew } from './pitlane.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -115,7 +116,8 @@ export class Game {
     this.mirrorOrtho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.frame = 0;
     // race day: pit box, rain
-    this.pit = buildPitBox(scene, this.T);
+    this.pit = world.pit;
+    this.pitCrew=makePitCrew(scene);
     if (this.cond.rain > 0) this.rain = new Rain(scene, this.cond.rain);
     this.crowd = world.crowd;
 
@@ -188,13 +190,19 @@ export class Game {
     P.tyres = [1, 1, 1, 1]; // FL FR RL RR
     P.gripMul = this.cond.grip;
     this.pitStop = null;
+    this._pitDone=false;
+    this.pitService='all';
+    this.pitCrew?.update(P,null);
     this.pitCount = 0;
     this._fuelWarned = false;
     this.ais.forEach((ai, k) => {
       ai.tyre = 1;
       ai.pace = Math.sqrt(this.cond.grip);
       // long races: the AI stop once, around half distance (staggered)
-      ai.pitLap = this.laps >= 5 ? Math.max(2, Math.ceil(this.laps / 2) + (k % 3) - 1) : null;
+      ai.pitLap = this.laps >= 5 ? Math.max(2,Math.min(5,Math.ceil(this.laps/2)+(k%3)-1)) : null;
+      ai.pitBay=[0,1,3,4,5][k%5];
+      ai.pitPhase=null;
+      ai.releaseAt=null;
       ai.pitTimer = 0;
       ai.pitted = false;
       ai.speedCap = null;
@@ -460,7 +468,8 @@ export class Game {
 
     if (this.state === 'finished' || this.state === 'retired') this._coolDown(dt, inp);
     else if (racing) {
-      this._pitPlayer(dt, inp);
+      const servicing=this._pitPlayer(dt, inp);
+      if(!servicing){
       const w = Math.max(0, ((this.player.damage ?? 0) - 0.6) / 0.4);
       if (w > 0) {
         // bent steering: pulls to one side and twitches
@@ -469,6 +478,8 @@ export class Game {
       }
       this.player.update(dt, inp);
       this._wear(dt, inp);
+      }
+      this.pitCrew?.update(this.player,this.pitStop);
     } else {
       this.player.steer = inp.steer * 0.5;
       this.player.throttle = inp.throttle; // rev on the grid
@@ -478,7 +489,7 @@ export class Game {
       { dist: this.player.dist, off: T.lateral(this.player.x, this.player.z, this.player.idx), v: this.player.speed },
       ...this.ais.map((a) => ({ dist: a.dist, off: a.off, v: a.v }))
     ];
-    if (racing) this._pitAI(dt);
+    if (this.state==='racing') this._pitAI(dt);
     for (const ai of this.ais)
       if ((ai.damage ?? 0) >= 0.999) {
         // wrecked: coast to a stop at the side of the road
@@ -673,88 +684,70 @@ export class Game {
     }
   }
 
-  /** player pit stop: stop inside the yellow box and the crew go to work */
-  _pitPlayer(dt, inp) {
-    const P = this.player;
-    const B = this.pit;
-    const L = this.T.length;
-    const d = ((P.dist % L) + L) % L;
-    const lat = this.T.lateral(P.x, P.z, P.idx) * B.side;
-    const inBox = d >= B.d0 && d <= B.d1 && lat >= B.lat0 - 0.6 && lat <= B.lat1 + 0.6;
-    const S = this.pitStop;
-    if (S) {
-      // hold the car while the crew work
-      inp.throttle = 0;
-      inp.brake = 1;
-      inp.handbrake = true;
-      inp.brake = 0;
-      P.clearMotion();
-      S.t += dt;
-      if (S.t >= S.total) {
-        P.fuel = Math.max(P.fuel, S.fuelTo);
-        if (S.tyres) P.tyres = [1, 1, 1, 1];
-        if (S.repair) {
-          repair(this.playerMesh);
-          P.damage = 0;
-        }
-        this.pitStop = null;
-        this._pitDone = true;
-        this._fuelWarned = false;
-        this.pitCount++;
-        this.message = 'GO GO GO!';
-        this.msgTimer = 1.4;
-      }
-      return;
-    }
-    if (!inBox) this._pitDone = false;
-    if (inBox && !this._pitDone && Math.abs(P.speed) < 1.5 && inp.throttle < 0.55 && this.state === 'racing') {
-      const lapsLeft = Math.max(1, this.laps - this.lapsDone.player);
-      const want = Math.min(TANK, ((FUEL_PER_LAP_GP * L) / 3180) * lapsLeft * 1.15 + 3);
-      const fuelTime = Math.max(0, want - P.fuel) / 9; // 9% a second through the rig
-      const tyres = P.tyres.some((t) => t < 0.97);
-      const dmg = this.playerMesh.userData.damage ?? 0;
-      const total = 2.5 + Math.max(fuelTime, tyres ? 7 : 0) + (dmg > 0.05 ? 4 + dmg * 10 : 0);
-      this.pitStop = { t: 0, total, tyres, repair: dmg > 0.05, fuelTo: want };
-      this.message = '';
-      this.msgTimer = 0;
-    }
+  setPitService(mode) {
+    if(!this.pitStop&&['all','fuel','tyres'].includes(mode))this.pitService=mode;
   }
-
-  /** AI pit stops on long races: brake into the box, sit for the stop, rejoin */
-  _pitAI(dt) {
-    const B = this.pit;
-    const L = this.T.length;
-    const box = (B.d0 + B.d1) / 2;
-    for (const ai of this.ais) {
-      ai.tyre = Math.max(0.6, ai.tyre - (ai.v * dt * 0.07 * this.cond.wear) / L);
-      ai.pace = Math.sqrt(this.cond.grip) * (0.95 + 0.05 * ai.tyre);
-      if (ai.releaseAt != null && ai.dist > ai.releaseAt) {
-        ai.laneOverride = null;
-        ai.releaseAt = null;
+  /** Enter the separate lane, stop in the assigned yellow garage box. */
+  _pitPlayer(dt,inp){
+    const P=this.player,B=this.pit,T=this.T;
+    const pos=pitPosition(B,T,P.dist,T.lateral(P.x,P.z,P.idx));
+    const S=this.pitStop;
+    if(S){
+      P.clearMotion();
+      const state=advancePitService(S,dt);
+      P.fuel=state.fuel;P.tyres=state.tyres;
+      if(state.done){
+        if(S.repair){repair(this.playerMesh);P.damage=0;}
+        P.gripMul=this.cond.grip*(.8+.2*P.tyres.reduce((a,b)=>a+b,0)/4);
+        this.pitStop=null;this._pitDone=true;this._fuelWarned=false;this.pitCount++;
+        this.message='GO GO GO!';this.msgTimer=2;
       }
-      if (!ai.pitLap || ai.pitted) continue;
-      const lap = Math.floor(ai.dist / L);
-      const d = ((ai.dist % L) + L) % L;
-      if (lap !== ai.pitLap - 1) continue;
-      const toBox = box - d;
-      if (ai.pitTimer > 0) {
-        ai.pitTimer -= dt;
-        ai.speedCap = 0;
-        ai.v = 0;
-        if (ai.pitTimer <= 0) {
-          ai.pitted = true;
-          ai.tyre = 1;
-          ai.speedCap = null;
-          ai.releaseAt = ai.dist + 120; // keep to the side until clear of the box
-        }
-      } else if (toBox > 0 && toBox < 320) {
-        ai.laneOverride = B.side * ((B.lat0 + B.lat1) / 2);
-        ai.speedCap = Math.sqrt(2 * 9 * Math.max(0, toBox - 1));
-        if (toBox < 2.5) {
-          ai.pitTimer = 15 + Math.random() * 7;
-          ai.v = 0;
-        }
+      return true;
+    }
+    if(!pos.inLane)this._pitDone=false;
+    if(pos.inBox&&P.inPit&&!this._pitDone&&Math.hypot(P.vx,P.vz)<.85&&inp.throttle<.25&&this.state==='racing'){
+      const heading=T.headingAt(P.dist);
+      if(Math.cos(P.h-heading)<.65)return false;
+      const remaining=Math.max(0,this.laps*T.length-P.dist);
+      this.pitStop=pitServicePlan({fuel:P.fuel,tyres:P.tyres,damage:Math.max(P.damage??0,this.playerMesh.userData.damage??0),remainingDistance:remaining,trackLength:T.length,perLap:FUEL_PER_LAP_GP*T.length/3180,mode:this.pitService});
+      P.clearMotion();this.message='';this.msgTimer=0;
+      return true;
+    }
+    return false;
+  }
+  /** AI uses assigned boxes, speed-controlled entry and exit, and repeat stops
+   * for long races, without occupying the player's service stall. */
+  _pitAI(dt){
+    const B=this.pit,T=this.T,L=T.length;
+    for(const ai of this.ais){
+      ai.tyre=Math.max(.6,ai.tyre-ai.v*dt*.07*this.cond.wear/L);
+      ai.pace=Math.sqrt(this.cond.grip)*(.95+.05*ai.tyre);
+      if(!ai.pitLap||(ai.damage??0)>=.999)continue;
+      const entry=B.entry+(ai.pitLap-1)*L, end=entry+B.length, box=entry+B.bays[ai.pitBay], d=ai.dist, toBox=box-d;
+      if(d<entry-145)continue;
+      if(ai.pitPhase==='service'){
+        ai.pitTimer-=dt;ai.speedCap=0;ai.v=0;
+        if(ai.pitTimer<=0){ai.tyre=1;ai.pitPhase='exit';}
+        continue;
       }
+      if(ai.pitPhase==='exit'){
+        if(d>=end){ai.pitPhase=null;ai.speedCap=null;ai.laneOverride=null;ai.pitLap=ai.pitLap+4<this.laps?ai.pitLap+4:null;}
+        else {const s=pitS(B,T,d),taper=s>B.length-24;ai.speedCap=taper?7.5:PIT_SPEED;ai.laneOverride=B.side*(taper?Math.min(7.8,Math.max(2.5,pitWidth(B,T,d+9)-1.35)):7.8);}
+        continue;
+      }
+      if(d>=end){ai.pitLap=ai.pitLap+1<this.laps?ai.pitLap+1:null;ai.speedCap=null;ai.laneOverride=null;continue;}
+      if(d<entry){
+        ai.pitPhase='approach';ai.laneOverride=B.side*3.6;
+        ai.speedCap=Math.sqrt(8**2+2*5.5*(entry-d));continue;
+      }
+      ai.pitPhase='entry';
+      const s=pitS(B,T,d);
+      ai.laneOverride=B.side*Math.min(B.offset,Math.max(3.6,pitWidth(B,T,d+5)-1.35));
+      ai.speedCap=Math.min(s<24?8:PIT_SPEED,Math.max(.65,Math.sqrt(2*4.5*Math.max(0,toBox-1.0))));
+      if(toBox<1.8&&Math.abs(ai.off-B.side*B.offset)<1.3){
+        ai.pitPhase='service';ai.pitTimer=11+(ai.pitBay%3)*2.5;ai.v=0;ai.speedCap=0;
+      }
+      if(toBox<-.8&&ai.pitPhase!=='service'){ai.pitPhase='service';ai.pitTimer=13;ai.v=0;ai.speedCap=0;}
     }
   }
 
@@ -764,7 +757,9 @@ export class Game {
     // Player vs field: a touch, not a shunt. Only the player's car is moved out of the overlap and
     // only its closing speed is taken away (no bounce); the other car isn't pushed off its line.
     // One damage hit per contact, not one per frame.
-    for (const ai of this.opts.collisions ? this.ais : []) {
+    for (const ai of this.opts.collisions && !this.pitStop ? this.ais : []) {
+      if(!!P.inPit!==(Math.abs(ai.off)>TRACK_WIDTH/2+.15))continue;
+      if(P.inPit&&Math.abs(this.T.lateral(P.x,P.z,P.idx)-ai.off)>2.05)continue;
       const dx = P.x - ai.x;
       const dz = P.z - ai.z;
       const d = Math.hypot(dx, dz);
@@ -974,7 +969,8 @@ export class Game {
       fuelPerLap: (FUEL_PER_LAP_GP * this.T.length) / 3180,
       tyres: this.player.tyres,
       conditions: `${this.cond.label} · ${this.cond.temp}`,
-      pit: this.pitStop ? { left: Math.max(0, this.pitStop.total - this.pitStop.t), total: this.pitStop.total, tyres: this.pitStop.tyres, repair: this.pitStop.repair } : null,
+      pit: this.pitStop ? { left: Math.max(0, this.pitStop.total - this.pitStop.t), total: this.pitStop.total, tyres: this.pitStop.tyres, repair: this.pitStop.repair, stage:this.pitStop.stage, changed:this.pitStop.changed, fuelTarget:this.pitStop.fuelTo } : null,
+      pitGuide: (()=>{const B=this.pit,T=this.T,s=pitS(B,T,P.dist),toEntry=(T.length-s)%T.length;if(this.state!=='racing'||(!P.inPit&&(s>=24&&s<B.length||toEntry>170&&s>B.length)))return null;return {inLane:!!P.inPit,side:B.side>0?'RIGHT':'LEFT',distance:Math.round(P.inPit?B.center-s:toEntry),service:this.pitService,done:this._pitDone,passed:s>B.center+5&&s<B.length};})(),
       pitCount: this.pitCount,
       paused: !!this.paused,
       notice: this.notice ?? null,
