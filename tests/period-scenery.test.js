@@ -81,7 +81,7 @@ test('all race layouts populate real car bays and crowd cells off the driving su
     const years={original:1985,grandprix:1990,revised:1996};
     for(const layout of Object.keys(LAYOUTS)){
       const t=new Track(layout),scene=new THREE.Scene();
-      // Simulated satellite source exercises the actual geographic blend,
+      // Simulated satellite source exercises the actual hard geographic boundary,
       // shader setup and fallback without network/WebGL or an access token.
       const terrain=layout==='grandprix'?{elevation:()=>2.5,imagery:{near:{canvas:{width:1,height:1},uvOf:(x,z)=>[(x+3200)/8000,(z+4200)/7800]}}}:null;
       const world=buildScenery(scene,t,years[layout],terrain);
@@ -97,7 +97,7 @@ test('all race layouts populate real car bays and crowd cells off the driving su
           let near=0,far=0;
           for(let i=0;i<a.position.count;i++){
             const x=a.position.getX(i),z=a.position.getZ(i),w=a.satWeight.getX(i);
-            assert.ok(w>=0&&w<=1);
+            assert.ok(w===0||w===1);
             if(x>90&&x<635&&z>90&&z<428){assert.equal(w,0);near++;}
             if(w>0.99)far++;
           }
@@ -106,7 +106,8 @@ test('all race layouts populate real car bays and crowd cells off the driving su
           g.material.onBeforeCompile(shader);
           assert.ok(shader.uniforms.groundSatellite.value.isTexture);
           assert.match(shader.vertexShader,/vSatWeight=satWeight/);
-          assert.match(shader.fragmentShader,/mix\(diffuseColor\.rgb,texture2D\(groundSatellite/);
+          assert.match(shader.fragmentShader,/if\(vSatWeight>=0\.5\) diffuseColor\.rgb=texture2D\(groundSatellite/);
+          assert.doesNotMatch(shader.fragmentShader,/mix\(diffuseColor\.rgb,texture2D\(groundSatellite/);
         }
       }
       world.setPhoto(true);

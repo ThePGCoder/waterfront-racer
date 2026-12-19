@@ -12,7 +12,7 @@ const rectDistance = (x,z,x0,z0,x1,z1) => Math.hypot(Math.max(x0-x,0,x-x1),Math.
 /** Model district mask. Take the distance to the sampled course, landmark
  * footprints and the old Chaffers dockyard, rather than a rectangular crop
  * which would cut through the town. No modern roof or car textures near these. */
-export function makeSatelliteBlend(track,year) {
+export function makeSatelliteMask(track,year) {
   const samples=track.samples.filter((_,i)=>i%8===0).map(p=>[p.x,p.z,0]);
   const landmarks=activeBuildings(year).filter(b=>LANDMARK_KINDS[b.name]||b.distant);
   for(const b of landmarks){
@@ -20,16 +20,18 @@ export function makeSatelliteBlend(track,year) {
     const x=b.pts.reduce((s,p)=>s+p[0],0)/b.pts.length,z=b.pts.reduce((s,p)=>s+p[1],0)/b.pts.length;
     samples.push([x,z,Math.max(...b.pts.map(p=>Math.hypot(p[0]-x,p[1]-z)))]);
   }
+  // One hard material boundary, with a buffer beyond the roadside models.
+  const CLEAN_MARGIN=190;
   return (x,z)=>{
     // Includes the marina and the former wharf-side yards even on the shorter layouts.
     let d=Math.min(rectDistance(x,z,90,90,635,428),rectDistance(x,z,625,268,978,394));
-    if(d<=155)return 0;
+    if(d<=CLEAN_MARGIN)return 0;
     for(const [px,pz,r] of samples){
       const dx=x-px,dz=z-pz,ds=dx*dx+dz*dz;
       if(ds<(d+r)*(d+r))d=Math.max(0,Math.sqrt(ds)-r);
-      if(d<=155)return 0;
+      if(d<=CLEAN_MARGIN)return 0;
     }
-    return smooth(155,370,d);
+    return 1;
   };
 }
 
@@ -64,9 +66,9 @@ function groundColour(x,z,e,c){
   return c;
 }
 
-/** Add the texture coordinates and smooth satellite weights to a terrain mesh.
+/** Add the texture coordinates and binary satellite mask to a terrain mesh.
  * UV0 is reserved for the historical land masks; UV1 tiles the procedural grit. */
-export function prepareGround(geometry,terrain,blend,{park=false}={}){
+export function prepareGround(geometry,terrain,mask,{park=false}={}){
   const pos=geometry.attributes.position,n=pos.count;
   const color=new Float32Array(n*3),uv1=new Float32Array(n*2);
   const sat=terrain?.imagery?.near;
@@ -77,14 +79,14 @@ export function prepareGround(geometry,terrain,blend,{park=false}={}){
     if(park)c.copy(GRASS).multiplyScalar(1+.035*Math.sin(x*.22+z*.19));
     else groundColour(x,z,terrain?.elevation(x,z)??0,c);
     color.set(c.toArray(),i*3);uv1.set([x/4,z/4],i*2);
-    if(sat){satUV.set(sat.uvOf(x,z),i*2);weight[i]=park?0:blend(x,z);}
+    if(sat){satUV.set(sat.uvOf(x,z),i*2);weight[i]=park?0:mask(x,z);}
   }
   geometry.setAttribute('color',new THREE.BufferAttribute(color,3));
   geometry.setAttribute('uv1',new THREE.BufferAttribute(uv1,2));
   if(sat){geometry.setAttribute('satUV',new THREE.BufferAttribute(satUV,2));geometry.setAttribute('satWeight',new THREE.BufferAttribute(weight,1));}
 }
 
-/** Blend two ground sources in one opaque pass, preserving light, shadows,
+/** Select either ground source in one opaque pass, preserving light, shadows,
  * fog and the historical shoreline alpha test. Mapbox never supplies 3D buildings. */
 export function cleanGroundMaterial(grain,satellite,alphaMap=null){
   const material=new THREE.MeshStandardMaterial({map:grain,vertexColors:true,alphaMap,alphaTest:alphaMap ? .5 : 0,roughness:1});
@@ -96,9 +98,9 @@ export function cleanGroundMaterial(grain,satellite,alphaMap=null){
         .replace('#include <begin_vertex>','#include <begin_vertex>\nvSatUV=satUV; vSatWeight=satWeight;');
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
         '#include <common>\nuniform sampler2D groundSatellite; varying vec2 vSatUV; varying float vSatWeight;')
-        .replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb,texture2D(groundSatellite,vSatUV).rgb,clamp(vSatWeight,0.0,1.0));');
+        .replace('#include <color_fragment>','#include <color_fragment>\nif(vSatWeight>=0.5) diffuseColor.rgb=texture2D(groundSatellite,vSatUV).rgb;');
     };
-    material.customProgramCacheKey=()=> 'historic-waterfront-satellite-v1';
+    material.customProgramCacheKey=()=> 'historic-waterfront-satellite-hard-cut-v2';
     material.userData.satelliteTexture=satellite;
   }
   return material;
