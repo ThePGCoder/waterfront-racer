@@ -6,6 +6,7 @@ import { TRACK_WIDTH as W, SAMPLES, J, C, LANE, onLand, pointInPoly } from './tr
 import { AERIAL, AERIAL_BOUNDS, WATER, AERIAL88, COVER88 } from './geodata.js';
 import { TERRAIN_EXTENT, TERRAIN_FAR } from './terrain.js';
 import { makeBuildingClearance } from './buildingClearance.js';
+import { makeSatelliteBlend, makeGroundGrain, prepareGround, cleanGroundMaterial, buildReconstructedStreets, buildParkPaths } from './groundSurfaces.js';
 import { buildTracedCity } from './citybuild.js';
 import { activeBuildings, makeWharfGate, makeWharfCrane } from './waterfrontLandmarks.js';
 import { freightContainer, forklift, flatbedTruck, telegraphPole, streetSign, yachtFleet, tePapaWorksite } from './chaffersScenery.js';
@@ -200,7 +201,7 @@ const bannerTex = (text, bg, fg) =>
 // ---------- building geometry (merged, UV-scaled boxes) ----------------------
 
 // ---------- main builder ----------------------------------------------------
-export function buildScenery(scene, T, year = 1996, terrain = null) {
+export function buildScenery(scene, T, year = 1996, terrain = null, historicGround = false) {
   rand = rng(1996);
   const out = { gantryLights: [] };
   const Y = {
@@ -230,7 +231,18 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
   // --- sky, harbour, the 1993 aerial as ground, land beyond the photo ------
   out.sky = makeSky(scene);
   out.water = makeWater(scene, new THREE.Vector3(-160, 260, 120));
-  const photo = {}; // the aerial texture + world→photo UV, reused for the raised park deck
+  const photo = { layers: [], extras: [] };
+  const grain = makeGroundGrain();
+  const blend = makeSatelliteBlend(T,year);
+  const satellite = terrain?.imagery?.near ? new THREE.CanvasTexture(terrain.imagery.near.canvas) : null;
+  if(satellite){satellite.colorSpace=THREE.SRGBColorSpace;satellite.anisotropy=8;}
+  const attachGround = (mesh,mask=null,park=false) => {
+    const historical=mesh.material;
+    prepareGround(mesh.geometry,terrain,blend,{park});
+    const clean=cleanGroundMaterial(grain,park?null:satellite,mask);
+    photo.layers.push({mesh,historical,clean});
+    mesh.material=historicGround?historical:clean;
+  };
   {
     const B = AERIAL_BOUNDS;
     const loader = new THREE.TextureLoader();
@@ -282,7 +294,8 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
       -0.05,
       flat
     );
-    photo.mats = [ground.material];
+    ground.name = "1993 land surface";
+    attachGround(ground,mask);
 
     // the 1988 frame: Te Aro, Chaffers St, Herd St, Clyde Quay and the OPT, beyond the 1993 photo
     {
@@ -302,8 +315,8 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
         -0.07,
         flat
       );
-      photo.mats.push(g88.material);
-      photo.alt = [{ mat: g88.material, map: map88 }];
+      g88.name = "1988 land surface";
+      attachGround(g88,mask88);
     }
 
     // everything beyond the photos (and the hills inside them): real terrain, draped with Mapbox
@@ -311,42 +324,18 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
     {
       const E = TERRAIN_EXTENT;
       const step = 20;
-      const sat = terrain?.imagery?.near;
-      let mat;
-      if (sat) {
-        const tex = new THREE.CanvasTexture(sat.canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 8;
-        mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 1 });
-      } else mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
-      const outer = sheet(E.minX, E.maxX, E.minZ, E.maxZ, step, sat ? (x, z) => sat.uvOf(x, z) : null, mat, -0.3);
+      // The outer terrain stays below the precisely masked close-range
+      // ground. It shares the same geographic satellite transition.
+      const outer = sheet(E.minX, E.maxX, E.minZ, E.maxZ, step, null, cleanGroundMaterial(grain,satellite), -0.3);
+      outer.name='Mapbox terrain transition';
+      prepareGround(outer.geometry,terrain,blend);
       const p = outer.geometry.attributes.position;
-      const col = new Float32Array(p.count * 3);
-      const urban = new THREE.Color('#a8a296');
-      const bush = new THREE.Color('#4f6a3b');
-      const scrub = new THREE.Color('#6f7f4a');
-      const c = new THREE.Color();
       for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i);
-        const z = p.getZ(i);
-        const e = terrain?.elevation(x, z);
-        const inPhoto = (x > B.minX + 15 && x < B.maxX - 15 && z > B.minZ + 15 && z < B.maxZ - 15) || pointInPoly(x, z, COVER88);
-        if (inPhoto && p.getY(i) <= PHOTO_MAX_Y - 1) {
-          p.setY(i, -4); // flat land: the photos carry the ground here
-          col.set([urban.r, urban.g, urban.b], i * 3);
-          continue;
-        }
-        if (e == null || e < 0.6 || !onLand(x, z)) {
-          // sea (or no data): sink it under the harbour surface
-          if (e == null ? !onLand(x, z) : e < 0.6) p.setY(i, -4);
-          c.copy(urban);
-        } else {
-          const t = Math.min(1, Math.max(0, (e - 25) / 90));
-          c.copy(urban).lerp(e > 120 ? scrub : bush, t);
-        }
-        col.set([c.r, c.g, c.b], i * 3);
+        const x=p.getX(i),z=p.getZ(i),e=terrain?.elevation(x,z);
+        const inPhoto=(x>B.minX+15&&x<B.maxX-15&&z>B.minZ+15&&z<B.maxZ-15)||pointInPoly(x,z,COVER88);
+        if(inPhoto&&p.getY(i)<=PHOTO_MAX_Y-1){p.setY(i,-4);continue;}
+        if(e==null?!onLand(x,z):e<.6)p.setY(i,-4);
       }
-      if (!sat) outer.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
       outer.geometry.computeVertexNormals();
     }
 
@@ -428,6 +417,8 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
       }
     makeRockWall(scene, segs, rand, onLand, (x, z) => T.distTo(x, z) > W / 2 + 2.5);
   }
+
+  photo.extras.push(buildReconstructedStreets(scene,T,groundY,grain));
 
   // --- road ----------------------------------------------------------------
   const asphalt = asphaltTex();
@@ -895,7 +886,9 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
       top.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       top.computeVertexNormals();
       const deck = new THREE.Mesh(top, new THREE.MeshStandardMaterial({ map: photo.map, roughness: 1, color: '#e4e2dc' }));
-      photo.mats.push(deck.material);
+      deck.name="Frank Kitts Park lawn";
+      attachGround(deck,null,true);
+      const paths=buildParkPaths(ring,H,grain);scene.add(paths);photo.extras.push(paths);
       deck.receiveShadow = true;
       scene.add(deck);
 
@@ -1128,14 +1121,22 @@ export function buildScenery(scene, T, year = 1996, terrain = null) {
     scene.add(poles, arms);
   }
 
-  // show / hide the 1993 photo on the ground (plain ground colour instead)
-  out.setPhoto = (on) => {
-    for (const m of photo.mats) {
-      m.map = on ? photo.map : null;
-      m.color.set(on ? '#e4e2dc' : '#a29d92');
-      m.needsUpdate = true;
-    }
+  // Reference mode is reversible and preserves each frame's own UV/map.
+  out.setPhoto = on => {
+    for(const {mesh,historical,clean} of photo.layers)mesh.material=on?historical:clean;
+    for(const layer of photo.extras)layer.visible=!on;
+    out.historicGround=!!on;
   };
+  // Both versions remain alive for instant switching; release resources
+  // even when the inactive variant is not attached to a scene mesh.
+  out.disposeGround = () => {
+    for(const {historical,clean} of photo.layers){
+      historical.map?.dispose();historical.alphaMap?.dispose();
+      historical.dispose();clean.dispose();
+    }
+    grain.dispose();satellite?.dispose();
+  };
+  out.setPhoto(historicGround);
 
   // --- spectators ------------------------------------------------------------
   out.crowd = buildCrowd(scene, T, year, rand, { onLand, fkDeck, avoid });

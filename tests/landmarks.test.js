@@ -84,3 +84,19 @@ test('Chaffers era footprints reflect the hotel relocation and shed removal',()=
     });
   }
 });
+
+test('modern imagery stays outside the reconstructed circuit and named heritage footprints',async()=>{
+  const {makeSatelliteBlend}=await import('../src/lib/game/groundSurfaces.js');
+  for(const key of Object.keys(LAYOUTS)){
+    const t=new Track(key),blend=makeSatelliteBlend(t,1990);
+    for(const p of t.samples.filter((_,i)=>i%7===0))assert.equal(blend(p.x,p.z),0);
+    for(const b of activeBuildings(1990).filter(b=>LANDMARK_KINDS[b.name])){
+      for(const [x,z] of b.pts)assert.equal(blend(x,z),0,b.name);
+    }
+    assert.equal(blend(4000,4000),1);
+    assert.equal(blend(520,350),0);
+    assert.equal(blend(900,320),0);
+    // Intermediate fade values exist; no hard modern/period rectangular seam.
+    assert.ok(Array.from({length:60},(_,i)=>blend(-100-i*10,-250)).some(w=>w>0&&w<1));
+  }
+});

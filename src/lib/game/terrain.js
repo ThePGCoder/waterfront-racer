@@ -207,7 +207,7 @@ let loadingKey = null;
  * Never rejects: if every source fails, the land there stays flat.
  */
 export function loadTerrain({ mapboxToken = '', mapboxUrl = '' } = {}) {
-  const token = mapboxToken || import.meta.env.VITE_MAPBOX_TOKEN || '';
+  const token = mapboxToken || import.meta.env.VITE_MAPBOX_TOKEN || import.meta.env.VITE_MAPBOX_ACCESS_TOKEN || '';
   const key = token + '|' + mapboxUrl;
   if (loading && loadingKey === key) return loading;
   loadingKey = key;

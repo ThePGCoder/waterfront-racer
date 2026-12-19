@@ -22,7 +22,7 @@
 
   // ---------------- menu pages, race settings (kept on this device) ----------------
   let page = $state('race'); // race | controls | leaderboard | credits
-  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, touch: 'auto', steering: 'tilt', sensitivity: 50, quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
+  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, historicGround: false, touch: 'auto', steering: 'tilt', sensitivity: 50, quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
   let settings = $state({ ...DEFAULTS });
   try {
     Object.assign(settings, JSON.parse(localStorage.getItem('w500-settings') ?? '{}'));
@@ -374,7 +374,7 @@
     game = new Game(canvas, (h) => {
       hud = h;
       drawMap(h.map);
-    }, { year, model, terrain, layout: layoutKey, laps: settings.laps, conditions: settings.conditions, quality, damage: settings.damage, collisions: settings.collisions, mirror: settings.mirror, skids: settings.skids });
+    }, { year, model, terrain, layout: layoutKey, laps: settings.laps, conditions: settings.conditions, quality, damage: settings.damage, collisions: settings.collisions, mirror: settings.mirror, skids: settings.skids, historicGround: settings.historicGround });
     game.useAO = settings.shading && quality !== 'low';
     loading = 'Warming up…';
     await game.ready;
@@ -753,7 +753,7 @@
               <dt><kbd>M</kbd></dt><dd>Mute</dd>
               <dt><kbd>O</kbd></dt><dd>Shading on/off</dd>
               <dt><kbd>P</kbd></dt><dd>Pause</dd>
-              <dt><kbd>H</kbd></dt><dd>Historic aerial photo on/off</dd>
+              <dt><kbd>H</kbd></dt><dd>Switch 3D ground / historic aerial</dd>
               <dt><kbd>F</kbd></dt><dd>Free camera (race pauses)</dd>
               <dt><kbd>Enter</kbd></dt><dd>Race again after the flag</dd>
               <dt><kbd>Esc</kbd></dt><dd>Back to the menu</dd>
@@ -810,6 +810,12 @@
               {/each}
             </div>
             <p class="note">Low: lower resolution, smaller shadows, no shading. Auto picks Medium on phones and tablets.</p>
+            <h3>GROUND SCENERY</h3>
+            <div class="years">
+              <button class:sel={!settings.historicGround} onclick={() => (settings.historicGround = false)}>3D + Mapbox</button>
+              <button class:sel={settings.historicGround} onclick={() => (settings.historicGround = true)}>Historic aerial</button>
+            </div>
+            <p class="note">3D mode removes baked-in cars and roofs near the circuit. Mapbox blends in beyond the reconstructed waterfront when available. Press H during a race to compare.</p>
             <h3>TOUCH CONTROLS</h3>
             <div class="years">
               {#each [['auto', 'Auto'], ['on', 'Always'], ['off', 'Never']] as [v, label]}

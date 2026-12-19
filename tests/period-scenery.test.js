@@ -80,7 +80,43 @@ test('all race layouts populate real car bays and crowd cells off the driving su
   try{
     const years={original:1985,grandprix:1990,revised:1996};
     for(const layout of Object.keys(LAYOUTS)){
-      const t=new Track(layout),scene=new THREE.Scene(),world=buildScenery(scene,t,years[layout]);
+      const t=new Track(layout),scene=new THREE.Scene();
+      // Simulated satellite source exercises the actual geographic blend,
+      // shader setup and fallback without network/WebGL or an access token.
+      const terrain=layout==='grandprix'?{elevation:()=>2.5,imagery:{near:{canvas:{width:1,height:1},uvOf:(x,z)=>[(x+3200)/8000,(z+4200)/7800]}}}:null;
+      const world=buildScenery(scene,t,years[layout],terrain);
+      const g93=scene.getObjectByName('1993 land surface'),g88=scene.getObjectByName('1988 land surface');
+      const streets=scene.getObjectByName('Reconstructed street surfaces');
+      assert.ok(g93?.material.map?.isDataTexture&&g88?.material.map?.isDataTexture);
+      assert.ok(g93.material.alphaMap&&g88.material.alphaMap&&streets.visible);
+      if(terrain){
+        for(const g of [g93,g88,scene.getObjectByName('Mapbox terrain transition')]){
+          const a=g.geometry.attributes;
+          assert.equal(a.satUV.count,a.position.count);
+          assert.equal(a.satWeight.count,a.position.count);
+          let near=0,far=0;
+          for(let i=0;i<a.position.count;i++){
+            const x=a.position.getX(i),z=a.position.getZ(i),w=a.satWeight.getX(i);
+            assert.ok(w>=0&&w<=1);
+            if(x>90&&x<635&&z>90&&z<428){assert.equal(w,0);near++;}
+            if(w>0.99)far++;
+          }
+          assert.ok(near>0&&far>0);
+          const shader={uniforms:{},vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.standard.fragmentShader};
+          g.material.onBeforeCompile(shader);
+          assert.ok(shader.uniforms.groundSatellite.value.isTexture);
+          assert.match(shader.vertexShader,/vSatWeight=satWeight/);
+          assert.match(shader.fragmentShader,/mix\(diffuseColor\.rgb,texture2D\(groundSatellite/);
+        }
+      }
+      world.setPhoto(true);
+      assert.ok(!streets.visible&&!g93.material.map.isDataTexture&&!g88.material.map.isDataTexture);
+      assert.notEqual(g93.material.map,g88.material.map,'reference mode must preserve separate 1988 and 1993 photos');
+      world.setPhoto(false);
+      assert.ok(streets.visible&&g93.material.map.isDataTexture&&g88.material.map.isDataTexture);
+      const deck=scene.getObjectByName('Frank Kitts Park lawn');
+      if(years[layout]>=1990){assert.ok(deck?.material.map.isDataTexture);assert.ok(scene.getObjectByName('Frank Kitts Park walkways')?.visible);}
+
       const fleet=scene.getObjectByName('Clyde Quay yacht fleet');
       assert.ok(fleet?.userData.count>20&&fleet.children.length<10);
       const portProps=scene.children.filter(g=>/^(Chaffers freight container|Chaffers dock forklift|Chaffers period flatbed truck|Historic street sign|Historic timber utility pole)/.test(g.name));
