@@ -6,7 +6,7 @@ import { TRACK_WIDTH as W, SAMPLES, J, C, LANE, onLand, pointInPoly } from './tr
 import { AERIAL, AERIAL_BOUNDS, WATER, AERIAL88, COVER88 } from './geodata.js';
 import { TERRAIN_EXTENT, TERRAIN_FAR } from './terrain.js';
 import { makeBuildingClearance } from './buildingClearance.js';
-import { makeSatelliteBlend, makeGroundGrain, prepareGround, cleanGroundMaterial, buildReconstructedStreets, buildParkPaths } from './groundSurfaces.js';
+import { makeSatelliteMask, makeGroundGrain, prepareGround, cleanGroundMaterial, buildReconstructedStreets, buildParkPaths } from './groundSurfaces.js';
 import { buildTracedCity } from './citybuild.js';
 import { activeBuildings, makeWharfGate, makeWharfCrane } from './waterfrontLandmarks.js';
 import { freightContainer, forklift, flatbedTruck, telegraphPole, streetSign, yachtFleet, tePapaWorksite } from './chaffersScenery.js';
@@ -233,12 +233,12 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
   out.water = makeWater(scene, new THREE.Vector3(-160, 260, 120));
   const photo = { layers: [], extras: [] };
   const grain = makeGroundGrain();
-  const blend = makeSatelliteBlend(T,year);
+  const satelliteMask = makeSatelliteMask(T,year);
   const satellite = terrain?.imagery?.near ? new THREE.CanvasTexture(terrain.imagery.near.canvas) : null;
   if(satellite){satellite.colorSpace=THREE.SRGBColorSpace;satellite.anisotropy=8;}
   const attachGround = (mesh,mask=null,park=false) => {
     const historical=mesh.material;
-    prepareGround(mesh.geometry,terrain,blend,{park});
+    prepareGround(mesh.geometry,terrain,satelliteMask,{park});
     const clean=cleanGroundMaterial(grain,park?null:satellite,mask);
     photo.layers.push({mesh,historical,clean});
     mesh.material=historicGround?historical:clean;
@@ -325,10 +325,10 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
       const E = TERRAIN_EXTENT;
       const step = 20;
       // The outer terrain stays below the precisely masked close-range
-      // ground. It shares the same geographic satellite transition.
+      // ground. It shares the same hard geographic satellite boundary.
       const outer = sheet(E.minX, E.maxX, E.minZ, E.maxZ, step, null, cleanGroundMaterial(grain,satellite), -0.3);
       outer.name='Mapbox terrain transition';
-      prepareGround(outer.geometry,terrain,blend);
+      prepareGround(outer.geometry,terrain,satelliteMask);
       const p = outer.geometry.attributes.position;
       for (let i = 0; i < p.count; i++) {
         const x=p.getX(i),z=p.getZ(i),e=terrain?.elevation(x,z);

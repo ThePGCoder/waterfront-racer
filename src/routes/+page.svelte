@@ -815,7 +815,7 @@
               <button class:sel={!settings.historicGround} onclick={() => (settings.historicGround = false)}>3D + Mapbox</button>
               <button class:sel={settings.historicGround} onclick={() => (settings.historicGround = true)}>Historic aerial</button>
             </div>
-            <p class="note">3D mode removes baked-in cars and roofs near the circuit. Mapbox blends in beyond the reconstructed waterfront when available. Press H during a race to compare.</p>
+            <p class="note">3D mode removes baked-in cars and roofs near the circuit. Mapbox appears beyond the reconstructed waterfront when available, with no crossfade. Press H during a race to compare.</p>
             <h3>TOUCH CONTROLS</h3>
             <div class="years">
               {#each [['auto', 'Auto'], ['on', 'Always'], ['off', 'Never']] as [v, label]}
