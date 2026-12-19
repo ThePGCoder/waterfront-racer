@@ -70,7 +70,7 @@
     viewAt((b.minX+b.maxX)/2,(b.minZ+b.maxZ)/2,Math.max((b.maxX-b.minX+padding*2)/width,(b.maxZ-b.minZ+padding*2)/height));
   }
   function fitRoutes(){
-    const pts=currentRoutes.flatMap(r=>r.points);
+    const pts=[...currentRoutes.flatMap(r=>r.points),...(showGame?currentGame.flatMap(r=>r.points):[])];
     if(!pts.length)return fit();
     if(currentRoutes.some(r=>r.requires1988))earlier=true;
     fit(footprintBounds(pts),65);
@@ -286,8 +286,8 @@
           {#if showGrid}
             <g class="grid-lines" pointer-events="none">
               {#each displayedCells as cell (cell.label)}
-                <rect x={cell.x} y={cell.z} width={GRID_SIZE} height={GRID_SIZE} fill="none" stroke="#d5e5ee" stroke-opacity=".45" vector-effect="non-scaling-stroke" stroke-width=".65"/>
-                {#if cam.scale<2.9}<text x={cell.x+cam.scale*4} y={cell.z+cam.scale*13} font-size={cam.scale*10} class="grid-label">{cell.label}</text>{/if}
+                <rect x={cell.x} y={cell.z} width={GRID_SIZE} height={GRID_SIZE} fill="none" stroke="#d5e5ee" stroke-opacity={cam.scale>1.35?.24:.45} vector-effect="non-scaling-stroke" stroke-width=".65"/>
+                {#if cam.scale<1.35||cam.scale<3&&cell.col%2===0&&cell.row%2===0||activeCell?.label===cell.label}<text x={cell.x+cam.scale*4} y={cell.z+cam.scale*13} font-size={cam.scale*10} class="grid-label">{cell.label}</text>{/if}
               {/each}
             </g>
           {/if}
