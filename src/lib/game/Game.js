@@ -25,7 +25,7 @@ export class Game {
    * opts: year, model, terrain, plus race settings from the Controls page —
    * layout (circuit key, else the one used that year), laps, damage, collisions, mirror, skids
    */
-  constructor(canvas, onHud, { year = 1990, model = 'm3', terrain = null, layout = null, laps = LAPS, damage = true, collisions = true, mirror = true, skids = true, conditions = 'random', quality = 'high', historicGround = false } = {}) {
+  constructor(canvas, onHud, { year = 1990, model = 'm3', terrain = null, layout = null, laps = LAPS, damage = true, collisions = true, mirror = true, skids = true, conditions = 'random', quality = 'high', historicGround = true } = {}) {
     this.opts = { damage, collisions, mirror, skids, quality };
     this.condKey = pickConditions(conditions);
     this.cond = CONDITIONS[this.condKey];

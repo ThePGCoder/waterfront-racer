@@ -87,8 +87,22 @@ test('all race layouts populate real car bays and crowd cells off the driving su
       const world=buildScenery(scene,t,years[layout],terrain);
       const g93=scene.getObjectByName('1993 land surface'),g88=scene.getObjectByName('1988 land surface');
       const streets=scene.getObjectByName('Reconstructed street surfaces');
-      assert.ok(g93?.material.map?.isDataTexture&&g88?.material.map?.isDataTexture);
-      assert.ok(g93.material.alphaMap&&g88.material.alphaMap&&streets.visible);
+      assert.equal(world.historicGround,true,'original ground is the default');
+      assert.ok(g93?.material.map?.isTexture&&g88?.material.map?.isTexture);
+      assert.ok(!g93.material.map.isDataTexture&&!g88.material.map.isDataTexture);
+      assert.notEqual(g93.material.map,g88.material.map);
+      assert.ok(g93.material.alphaMap&&g88.material.alphaMap&&!streets.visible);
+      const outer=scene.getObjectByName('Mapbox terrain transition');
+      if(terrain){
+        assert.ok(outer.material.map.isCanvasTexture,'historic ground has an unmasked satellite backdrop');
+        assert.equal(outer.geometry.attributes.uv,outer.geometry.attributes.satUV);
+      }
+      const historicOuter=outer.material;
+      const landmark=scene.getObjectByName('Herd St Post & Telegraph building');
+      assert.ok(landmark?.isGroup,'upgraded architecture remains in default mode');
+      world.setPhoto(false);
+      assert.ok(g93.material.map.isDataTexture&&g88.material.map.isDataTexture&&streets.visible);
+      assert.equal(scene.getObjectByName('Herd St Post & Telegraph building'),landmark);
       if(terrain){
         for(const g of [g93,g88,scene.getObjectByName('Mapbox terrain transition')]){
           const a=g.geometry.attributes;
@@ -113,6 +127,7 @@ test('all race layouts populate real car bays and crowd cells off the driving su
       world.setPhoto(true);
       assert.ok(!streets.visible&&!g93.material.map.isDataTexture&&!g88.material.map.isDataTexture);
       assert.notEqual(g93.material.map,g88.material.map,'reference mode must preserve separate 1988 and 1993 photos');
+      assert.equal(outer.material,historicOuter);
       world.setPhoto(false);
       assert.ok(streets.visible&&g93.material.map.isDataTexture&&g88.material.map.isDataTexture);
       const deck=scene.getObjectByName('Frank Kitts Park lawn');

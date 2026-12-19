@@ -22,10 +22,17 @@
 
   // ---------------- menu pages, race settings (kept on this device) ----------------
   let page = $state('race'); // race | controls | leaderboard | credits
-  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, historicGround: false, touch: 'auto', steering: 'tilt', sensitivity: 50, quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
+  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, historicGround: true, groundRevision: 1, touch: 'auto', steering: 'tilt', sensitivity: 50, quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
   let settings = $state({ ...DEFAULTS });
   try {
-    Object.assign(settings, JSON.parse(localStorage.getItem('w500-settings') ?? '{}'));
+    const saved = JSON.parse(localStorage.getItem('w500-settings') ?? '{}');
+    Object.assign(settings, saved);
+    // Restore the original map once for existing players too, while leaving
+    // their other controls and preferences alone. Subsequent choices persist.
+    if (saved?.groundRevision !== DEFAULTS.groundRevision) {
+      settings.historicGround = true;
+      settings.groundRevision = DEFAULTS.groundRevision;
+    }
   } catch {
     /* first visit, or storage blocked */
   }
@@ -812,10 +819,10 @@
             <p class="note">Low: lower resolution, smaller shadows, no shading. Auto picks Medium on phones and tablets.</p>
             <h3>GROUND SCENERY</h3>
             <div class="years">
+              <button class:sel={settings.historicGround} onclick={() => (settings.historicGround = true)}>1993 aerial</button>
               <button class:sel={!settings.historicGround} onclick={() => (settings.historicGround = false)}>3D + Mapbox</button>
-              <button class:sel={settings.historicGround} onclick={() => (settings.historicGround = true)}>Historic aerial</button>
             </div>
-            <p class="note">3D mode removes baked-in cars and roofs near the circuit. Mapbox appears beyond the reconstructed waterfront when available, with no crossfade. Press H during a race to compare.</p>
+            <p class="note">Original 1993 aerial (with the 1988 Chaffers extension) is the default. All improved buildings remain in both modes. Press H during a race to compare.</p>
             <h3>TOUCH CONTROLS</h3>
             <div class="years">
               {#each [['auto', 'Auto'], ['on', 'Always'], ['off', 'Never']] as [v, label]}
