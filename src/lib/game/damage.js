@@ -40,6 +40,8 @@ export class DamageFX {
     this.scene = scene;
     this.smoke = new ParticlePool(scene, 700, THREE.NormalBlending);
     this.fire = new ParticlePool(scene, 700, THREE.AdditiveBlending);
+    this.tyreSmoke = new ParticlePool(scene, 400, THREE.NormalBlending);
+    this.tyreCarry = 0;
     this.cool = new Map(); // car → seconds until it can be dented again
   }
 
@@ -134,6 +136,30 @@ export class DamageFX {
     }
   }
 
+  /** Pale rubber smoke from the contact patches, independent of engine damage. */
+  tyreDust(dt, car, rain = 0) {
+    const strength = THREE.MathUtils.clamp(Math.max((car.slip - 1.7) / 7, car.wheelspin / 18), 0, 1);
+    const amount = strength * (1 - rain * 0.8);
+    this.tyreCarry += amount * 68 * dt;
+    const fx = Math.sin(car.h), fz = Math.cos(car.h);
+    while (this.tyreCarry >= 1) {
+      this.tyreCarry--;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const x = car.x - 1.28 * fx + side * 0.74 * fz;
+      const z = car.z - 1.28 * fz - side * 0.74 * fx;
+      _d.set(car.vx * 0.13 - fx * 0.9 + (Math.random() - 0.5) * 1.3,
+        0.5 + Math.random() * 0.7, car.vz * 0.13 - fz * 0.9 + (Math.random() - 0.5) * 1.3);
+      this.tyreSmoke.emit(x, 0.16 + Math.random() * 0.12, z, _d, 0.48 + Math.random() * 0.18,
+        1.6 + Math.random() * 1.3, 0xd3d2cf, 0.3 + amount * 0.16, -0.12, 3.5);
+    }
+  }
+
+  clearTyreSmoke() {
+    this.tyreCarry = 0;
+    this.tyreSmoke.alpha.fill(0);
+    this.tyreSmoke.geo.attributes.alpha.needsUpdate = true;
+  }
+
   /** Smoke and fire from damaged cars; advance particles. */
   update(dt, cars) {
     for (const [car, t] of this.cool) this.cool.set(car, t - dt);
@@ -158,17 +184,20 @@ export class DamageFX {
       }
     }
     this.smoke.update(dt);
+    this.tyreSmoke.update(dt);
     this.fire.update(dt);
   }
 
   setViewport(height, fov) {
     const s = height / (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2));
     this.smoke.mat.uniforms.uScale.value = s;
+    this.tyreSmoke.mat.uniforms.uScale.value = s;
     this.fire.mat.uniforms.uScale.value = s;
   }
 
   dispose() {
     this.smoke.dispose();
+    this.tyreSmoke.dispose();
     this.fire.dispose();
   }
 }
@@ -218,7 +247,7 @@ class ParticlePool {
           #include <logdepthbuf_fragment>
           vec2 d = gl_PointCoord - 0.5;
           float r = length(d) * 2.0;
-          float a = vA * smoothstep(1.0, 0.2, r);
+          float a = vA * (1.0 - smoothstep(0.2, 1.0, r));
           if (a < 0.01) discard;
           gl_FragColor = vec4(vC, a);
         }`,

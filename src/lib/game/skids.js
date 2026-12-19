@@ -4,7 +4,7 @@
 // replaced once it fills. Marks build up through the race and stay until the next restart.
 import * as THREE from 'three';
 
-const MAX = 6000;
+const MAX = 10000;
 const TYRE = 0.26; // mark width (m)
 
 export class SkidMarks {
@@ -14,7 +14,7 @@ export class SkidMarks {
     this.mat = new THREE.MeshBasicMaterial({
       color: '#141414',
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.64,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -40,7 +40,7 @@ export class SkidMarks {
    * Call every frame for each car. key: unique per car. sliding: whether it leaves rubber now.
    * x, z, h: car position and heading.
    */
-  track(key, x, z, h, sliding, y = 0.035) {
+  track(key, x, z, h, sliding, y = 0.035, stationary = false) {
     const fx = Math.sin(h);
     const fz = Math.cos(h);
     const rx = Math.cos(h);
@@ -58,9 +58,12 @@ export class SkidMarks {
         const dx = wx - prev[0];
         const dz = wz - prev[1];
         const L = Math.hypot(dx, dz);
-        if (L < 0.35) continue; // wait for a long enough strip
+        if (L < 0.22) continue; // wait for a long enough strip
         if (L < 6) this._lay((wx + prev[0]) / 2, (wz + prev[1]) / 2, Math.atan2(dx, dz), L + 0.05, y);
       }
+      // A stationary burnout leaves a short patch under each spinning tyre.
+      // Only lay it once, rather than stacking thousands of identical strips.
+      if (!prev && stationary) this._lay(wx, wz, h, 0.7, y);
       this.last.set(id, [wx, wz]);
     }
   }

@@ -122,7 +122,7 @@ class EngineVoice {
   }
 
   /** speed m/s, throttle 0..1, boost 0..1 (turbo spool), level 0..1, pan -1..1 */
-  update(dt, speed, throttle, boost, level, pan = 0) {
+  update(dt, speed, throttle, boost, level, pan = 0, wheelspin = 0, burnout = false) {
     const p = this.p;
     const t = this.ac.currentTime;
     const v = Math.abs(speed);
@@ -133,7 +133,9 @@ class EngineVoice {
     let target;
     if (v < 3) target = p.idle + throttle * p.redline * 0.55;
     else target = Math.max(p.idle, (p.redline * v) / top);
-    if (target > p.redline * 0.97 && this.gear < p.gears.length) {
+    if (burnout) {
+      this.gear = 1;
+    } else if (target > p.redline * 0.97 && this.gear < p.gears.length) {
       this.gear++;
       this.shiftCut = 0.13;
     } else if (this.gear > 1 && v < p.gears[this.gear - 2] * 0.62) {
@@ -141,6 +143,7 @@ class EngineVoice {
       this.shiftCut = 0.08;
     }
     if (v >= 3) target = Math.max(p.idle, (p.redline * v) / p.gears[this.gear - 1]);
+    if (wheelspin > 0) target = Math.max(target, p.redline * Math.min(1.02, 0.56 + wheelspin / 55) * throttle);
     this.rpm += (Math.min(target, p.redline * 1.02) - this.rpm) * Math.min(1, dt * (target > this.rpm ? 9 : 6));
     const r = this.rpm / p.redline;
 
@@ -294,8 +297,8 @@ export class AudioEngine {
 
   update(dt, { player, ais, listener }) {
     const t = this.ac.currentTime;
-    this.player.update(dt, player.speed, player.throttle, player.boost, 0.5);
-    const sq = Math.max(0, Math.min(1, (player.slip - 2.5) / 7));
+    this.player.update(dt, player.speed, player.throttle, player.boost, 0.5, 0, player.wheelspin ?? 0, player.burnout ?? false);
+    const sq = Math.max(0, Math.min(1, Math.max((player.slip - 1.6) / 6, (player.wheelspin ?? 0) / 14)));
     this.squeal.gain.setTargetAtTime(sq * 0.16, t, 0.06);
     this.scrape.gain.setTargetAtTime(player.scraping ? Math.min(0.15, Math.abs(player.speed) * 0.005) : 0, t, 0.04);
     if (player.hit > 3) this.impact(Math.min(1, player.hit / 20));
