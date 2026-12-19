@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
-  import { Track, pointInPoly } from '$lib/game/track.js';
+  import { YEARS, pointInPoly } from '$lib/game/track.js';
+  import { ROUTE_GROUPS, ROUTE_SOURCES, ROUTE_REVIEW, routeForYear, visibleRouteGroups, pathForPoints, gameRouteGroups, routeLength } from '$lib/game/routeSurvey.js';
   import {
     PHOTO_1993, PHOTO_1988, PHOTO_BOUNDS, EXTENDED_BOUNDS, GRID_SIZE, SURVEY_STORAGE,
     gridAt, parseGrid, gridCells, worldToPixel, pointInPhoto, polygonArea, validFootprint, centroid, footprintBounds,
@@ -8,8 +9,10 @@
   } from '$lib/game/survey.js';
 
   const catalogue=buildingCatalogue(1993);
-  const track=new Track('revised');
-  const trackPath=track.samples.filter((_,i)=>i%3===0).map((p,i)=>(i?'L':'M')+p.x.toFixed(2)+','+p.z.toFixed(2)).join(' ')+'Z';
+  const gamePaths=gameRouteGroups('all').map(r=>({...r,path:pathForPoints(r.points)}));
+  const routePaths=ROUTE_GROUPS.map(r=>({...r,path:pathForPoints(r.points)}));
+  function gameForYear(year){return year==='all'?gamePaths:year==='none'?[]:gamePaths.filter(r=>year<=1986?r.id==='original':year<=1992?r.id==='grandprix':r.id==='revised');}
+
   const photoTransform=p=>'translate('+p.x+' '+p.z+') rotate(-90)';
   const ptsString=pts=>pts.map(p=>p.join(',')).join(' ');
   const cellBounds=cell=>({minX:cell.x,minZ:cell.z,maxX:cell.x+GRID_SIZE,maxZ:cell.z+GRID_SIZE});
@@ -23,7 +26,11 @@
 
   let svg=$state(null),viewport=$state(null),fileInput=$state(null),listSearch=$state(null);
   let width=$state(900),height=$state(650),cam=$state({x:-25,z:-170,scale:1.05});
-  let earlier=$state(false),showGrid=$state(true),showBuildings=$state(true),showTrack=$state(true),showLabels=$state(true);
+  let earlier=$state(true),prefer1988=$state(false),showGrid=$state(true),showBuildings=$state(true),showGame=$state(false),showLabels=$state(true),routeYear=$state('all');
+  const currentRoutes=$derived(routePaths.filter(p=>visibleRouteGroups(routeYear).some(r=>r.id===p.id)));
+  const currentGame=$derived(gameForYear(routeYear));
+  const selectedRoute=$derived(routeForYear(routeYear));
+  const sourceForPoint=p=>earlier&&pointInPoly(...p,PHOTO_1988.coverage)&&(prefer1988||!pointInPhoto(...p))?'1988':'1993';
   let drafts=$state([]),selectedId=$state(null),activeCell=$state(null),hover=$state(null);
   let query=$state(''),scope=$state('all'),mode=$state('select'),points=$state([]),anchor=$state(null),editingId=$state(null);
   let name=$state(''),modelHeight=$state(''),geometry=$state('base'),notes=$state(''),source=$state('1993');
@@ -61,6 +68,16 @@
   }
   function fit(b=bounds,padding=45){
     viewAt((b.minX+b.maxX)/2,(b.minZ+b.maxZ)/2,Math.max((b.maxX-b.minX+padding*2)/width,(b.maxZ-b.minZ+padding*2)/height));
+  }
+  function fitRoutes(){
+    const pts=currentRoutes.flatMap(r=>r.points);
+    if(!pts.length)return fit();
+    if(currentRoutes.some(r=>r.requires1988))earlier=true;
+    fit(footprintBounds(pts),65);
+  }
+  function changeRouteYear(e){
+    routeYear=e.currentTarget.value;
+    if(visibleRouteGroups(routeYear).some(r=>r.requires1988))earlier=true;
   }
   function focusRegion(r){
     if(r.early)earlier=true;
@@ -105,7 +122,7 @@
     }
     if(mode==='pin'){
       points=[p.map(v=>round(v))];geometry='pin';mode='form';anchor=p;
-      source=pointInPhoto(...p)?'1993':'1988';
+      source=sourceForPoint(p);
       announce('Pin placed. Name the building and save the reference.');return;
     }
     if(mode==='form')return;
@@ -130,7 +147,7 @@
     activeCell=cell;selectedId=null;query='';scope='cell';fit(cellBounds(cell),75);announce('Grid '+cell.label+' selected.');
   }
   function startNew(kind){
-    editingId=null;selectedId=null;points=[];mode=kind;name='';modelHeight='';notes='';geometry=kind==='pin'?'pin':'base';source=earlier&&anchor&&!pointInPhoto(...anchor)?'1988':'1993';
+    editingId=null;selectedId=null;points=[];mode=kind;name='';modelHeight='';notes='';geometry=kind==='pin'?'pin':'base';source=anchor?sourceForPoint(anchor):'1993';
     if(kind==='pin'&&anchor){points=[anchor.map(v=>round(v))];mode='form';}
     announce(kind==='draw'?'Click each building corner. Click the first corner or Finish outline to close.':mode==='form'?'Name the pin and save.':'Click the building on the aerial.');
   }
@@ -142,7 +159,7 @@
   function finishOutline(){
     if(!validFootprint(points))return fail('Trace at least three distinct corners in order, without crossing edges.');
     if(geometry==='pin')geometry='base';
-    const c=centroid(points);source=pointInPhoto(...c)?'1993':'1988';mode='form';announce('Outline finished. Confirm the name and footprint type.');
+    const c=centroid(points);source=sourceForPoint(c);mode='form';announce('Outline finished. Confirm the name and footprint type.');
   }
   function undoPoint(){points=points.slice(0,-1);error='';}
   function cancel(){mode='select';points=[];editingId=null;error='';status='';}
@@ -187,7 +204,7 @@
   onMount(()=>{
     try {const val=localStorage.getItem(SURVEY_STORAGE);if(val)drafts=importSurvey(val);}
     catch {storageOkay=false;error='A saved survey could not be loaded. You can import a backup.';}
-    resizeObserver=new ResizeObserver(entries=>{const {width:w,height:h}=entries[0].contentRect;if(w>0&&h>0){width=w;height=h;if(!ready){ready=true;focusRegion(regions[0]);}}});
+    resizeObserver=new ResizeObserver(entries=>{const {width:w,height:h}=entries[0].contentRect;if(w>0&&h>0){width=w;height=h;if(!ready){ready=true;fitRoutes();}}});
     resizeObserver.observe(viewport);
     svg.addEventListener('wheel',onWheel,{passive:false});window.addEventListener('keydown',keyboard);
     return()=>{resizeObserver.disconnect();svg?.removeEventListener('wheel',onWheel);window.removeEventListener('keydown',keyboard);};
@@ -217,10 +234,39 @@
           <label><input type="checkbox" bind:checked={showGrid}/> Grid</label>
           <label><input type="checkbox" bind:checked={showBuildings}/> Buildings</label>
           <label><input type="checkbox" bind:checked={showLabels}/> IDs</label>
-          <label><input type="checkbox" bind:checked={showTrack}/> Track</label>
-          <label class="early"><input type="checkbox" bind:checked={earlier}/> 1988 extension</label>
+          <label class="early"><input type="checkbox" bind:checked={earlier} onchange={()=>{if(!earlier)prefer1988=false;}}/> 1988 extension</label>
+          <label class="early"><input type="checkbox" bind:checked={prefer1988} onchange={()=>{if(prefer1988)earlier=true;}}/> Prefer 1988 photo</label>
         </div>
         <select aria-label="Jump to area" onchange={e=>{const r=e.currentTarget.value!==''?regions[Number(e.currentTarget.value)]:null;if(r)focusRegion(r);e.currentTarget.value='';}}><option value="" selected>Jump to area…</option>{#each regions as region,i}<option value={i}>{region.name}</option>{/each}</select>
+      </div>
+      <div class="route-toolbar" aria-label="Circuit year comparison">
+        <div class="route-controls">
+          <label for="route-year">Circuit overlay</label>
+          <select id="route-year" value={routeYear} onchange={changeRouteYear}>
+            <option value="all">All race years</option>
+            {#each YEARS as year}<option value={String(year)}>{year}</option>{/each}
+            <option value="none">No route</option>
+          </select>
+          <button onclick={fitRoutes} disabled={routeYear==='none'}>Fit routes</button>
+          <button disabled={!activeCell||routeYear==='none'} onclick={()=>copy('Route check · '+(routeYear==='all'?'all years':routeYear)+' · grid '+activeCell.label+(currentPoint?' · world X '+round(currentPoint[0],1)+', Z '+round(currentPoint[1],1)+' m':'')+'\nCorrection: ', 'Route position copied. Paste into chat and describe the correction.')}>Copy map reference</button>
+          <label><input type="checkbox" bind:checked={showGame}/> Compare game lines</label>
+        </div>
+        <div class="route-keys">
+          {#each currentRoutes as r (r.id)}
+            <span class="route-key"><i style:background={r.color}></i>{r.label} <small>{(routeLength(r.points)/1000).toFixed(2)} km est.</small></span>
+          {/each}
+          {#if showGame&&currentGame.length}<span class="route-key"><i class="dashed"></i> Current game</span>{/if}
+          {#if routeYear==='all'}<span class="route-hint">Shared stretches overlap; select a year to isolate it.</span>{/if}
+        </div>
+        {#if selectedRoute}<p class="route-hint">{selectedRoute.description}</p>{/if}
+        {#if routeYear!=='none'}
+          <details class="research">
+            <summary>Historical route notes &amp; areas to verify</summary>
+            <p>Coloured lines are <strong>provisional road-aligned reconstructions</strong>, not surveyed race-day courses. The 1993 aerial and 1988 extension do not establish every year's temporary chicanes or later demolition. Some documented changes (1991, 1994) have no verified geometry yet. No race was held in 1995. Select a year and toggle “Compare game lines” to see discrepancies.</p>
+            <div class="review-areas">{#each ROUTE_REVIEW as area (area.id)}<button onclick={()=>{focusRegion(area);announce(area.note);}} title={area.note}>{area.name}</button>{/each}</div>
+            <div class="source-links">{#each ROUTE_SOURCES as ref}<a href={ref.url} target="_blank" rel="noreferrer">{ref.name} ↗</a>{/each}</div>
+          </details>
+        {/if}
       </div>
       <div class="map-viewport" bind:this={viewport} class:drawing={mode==='draw'||mode==='pin'}>
         <svg bind:this={svg} viewBox={viewBox} role="img" aria-label="1993 aerial, north up. Drag to pan; click to select or trace."
@@ -235,6 +281,7 @@
             </g>
           {/if}
           <image href={PHOTO_1993.url} width={PHOTO_1993.w} height={PHOTO_1993.h} transform={photoTransform(PHOTO_1993)} preserveAspectRatio="none" onload={()=>photoReady=true} onerror={()=>photoError=true}/>
+          {#if earlier&&prefer1988}<g clip-path="url(#early-aerial)"><image href={PHOTO_1988.url} width={PHOTO_1988.w} height={PHOTO_1988.h} transform={photoTransform(PHOTO_1988)} preserveAspectRatio="none"/></g>{/if}
           {#if earlier}<polygon points={ptsString(PHOTO_1988.coverage)} fill="none" stroke="#f8ad42" stroke-dasharray="7 4" vector-effect="non-scaling-stroke" stroke-width="2"/>{/if}
           {#if showGrid}
             <g class="grid-lines" pointer-events="none">
@@ -245,7 +292,21 @@
             </g>
           {/if}
           {#if activeCell}<rect x={activeCell.x} y={activeCell.z} width={GRID_SIZE} height={GRID_SIZE} fill="#f7b347" fill-opacity=".12" stroke="#ffc15a" stroke-width="2" vector-effect="non-scaling-stroke" pointer-events="none"/>{/if}
-          {#if showTrack}<path d={trackPath} fill="none" stroke="#fc8b43" stroke-opacity=".8" stroke-width="2.2" vector-effect="non-scaling-stroke" stroke-dasharray="6 3" pointer-events="none"/>{/if}
+          {#each currentRoutes as r (r.id)}
+            <path d={r.path} fill="none" stroke="#17212a" stroke-opacity=".65" stroke-width={routeYear==='all'?6.4:4.8} stroke-linejoin="round" vector-effect="non-scaling-stroke" pointer-events="none"/>
+          {/each}
+          {#if routeYear==='all'}
+            {#each currentRoutes as r (r.id)}<path d={r.path} fill="none" stroke={r.color} stroke-opacity=".7" stroke-width="1.7" stroke-linejoin="round" vector-effect="non-scaling-stroke" pointer-events="none"/>{/each}
+          {/if}
+          {#each currentRoutes as r,i (r.id)}
+            <path d={r.path} fill="none" stroke={r.color} stroke-opacity=".97" stroke-width={routeYear==='all'?4.7:3} stroke-linejoin="round" stroke-dasharray={routeYear==='all'?'10 30':undefined} stroke-dashoffset={routeYear==='all'?-i*10:0} vector-effect="non-scaling-stroke" pointer-events="none"/>
+          {/each}
+          {#if showGame}
+            {#each currentGame as r (r.id)}
+              <path d={r.path} fill="none" stroke="#18212a" stroke-opacity=".9" stroke-width="3.6" vector-effect="non-scaling-stroke" stroke-dasharray="6 7" pointer-events="none"/>
+              <path d={r.path} fill="none" stroke="#f4f7fc" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-dasharray="6 7" pointer-events="none"/>
+            {/each}
+          {/if}
           {#if showBuildings}
             <g pointer-events="none">
               {#each filteredMapRows as r (r.id)}
@@ -277,9 +338,9 @@
           {:else if mode==='pin'}<b>Click a building to place its pin</b><button onclick={cancel}>Cancel</button>
           {:else}<span>Drag to pan · scroll to zoom · click building or grid</span>{/if}
         </div>
-        <div class="map-footer"><div class="scale"><i style:width={scaleMeters/cam.scale+'px'}></i>{scaleMeters} m</div><span>{hoverRef?.label??currentGrid?.label??'—'} {hover?' · X '+round(hover[0],1)+' · Z '+round(hover[1],1):''}</span><span>{earlier?'1993 + 1988 companion':'Original 1993 aerial'}</span></div>
+        <div class="map-footer"><div class="scale"><i style:width={scaleMeters/cam.scale+'px'}></i>{scaleMeters} m</div><span>{hoverRef?.label??currentGrid?.label??'—'} {hover?' · X '+round(hover[0],1)+' · Z '+round(hover[1],1):''}</span><span>{prefer1988?'1988 priority · 1993 elsewhere':earlier?'1993 + 1988 companion':'Original 1993 aerial'}</span></div>
       </div>
-      <div class="legend"><span><i class="teal"></i> Existing building footprints</span><span><i class="orange"></i> Your survey drafts</span><span><i class="track"></i> Racing line</span><span>North up · world metres</span></div>
+      <div class="legend"><span><i class="teal"></i> Existing building footprints</span><span><i class="orange"></i> Your survey drafts</span><span>Coloured: historical route drafts · white dashed: current game</span><span>North up · world metres</span></div>
     </section>
 
     <aside aria-label="Building survey details">
@@ -343,17 +404,18 @@
   .primary{background:#f0a746;border-color:#f0a746;color:#1e221f;font-weight:750}.primary:hover{background:#ffbf67}.count{display:inline-flex;background:#1e221f22;border-radius:4px;padding:1px 4px;margin-left:4px;font-size:11px}.danger{color:#f4a9a7}
   main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 350px}.map-pane{min-width:0;display:flex;flex-direction:column;min-height:0}
   .map-toolbar{height:44px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#1b2933;padding:6px 12px;border-bottom:1px solid #32424e}.layers{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.layers label{color:#cbd7df;white-space:nowrap;display:flex;align-items:center;gap:5px;font-size:12px}.layers input{accent-color:#f1ac4d;margin:0}.early{color:#e4b77a!important}.map-toolbar select{font-size:12px;padding:5px 8px;max-width:155px}
+  .route-toolbar{background:#192831;border-bottom:1px solid #344754;flex-shrink:0;padding:8px 12px;display:flex;flex-direction:column;gap:7px}.route-controls{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.route-controls label{font-size:12px;color:#e2edf3;display:flex;gap:5px;align-items:center;font-weight:650}.route-controls input{accent-color:#f1ac4d}.route-controls select,.route-controls button{font-size:12px;padding:5px 9px}.route-keys{display:flex;align-items:center;gap:8px 13px;flex-wrap:wrap}.route-key{display:flex;align-items:center;gap:5px;font-weight:650;font-size:12px;white-space:nowrap}.route-key i{width:17px;height:4px;border-radius:2px}.route-key small{font-size:10px;color:#a6bac7;font-weight:400}.route-key .dashed{height:0;border-top:2px dashed white;border-radius:0}.route-hint{font-size:11px;color:#a5b9c6;line-height:1.35;margin:0}.research{font-size:11px;color:#b6c8d2;max-height:150px;overflow:auto}.research summary{cursor:pointer;color:#e9be82;font-weight:650}.research p{margin:8px 0}.review-areas,.source-links{display:flex;gap:5px 10px;align-items:center;flex-wrap:wrap;margin:6px 0}.review-areas button{font-size:11px;padding:4px 6px}.source-links a{color:#9ad7f6}
   .map-viewport{position:relative;flex:1;min-height:0;overflow:hidden;background:#1b333c;cursor:grab;touch-action:none}.map-viewport:active{cursor:grabbing}.map-viewport.drawing{cursor:crosshair}.map-viewport svg{display:block;width:100%;height:100%;user-select:none;touch-action:none}.map-viewport text{pointer-events:none;paint-order:stroke;stroke:#142026;stroke-width:2.1px;stroke-linejoin:round;vector-effect:non-scaling-stroke}
   .grid-label{fill:#e4edf4;font-family:ui-monospace,monospace;font-weight:600;opacity:.94}.building-label{fill:#b9f9ed;font-family:ui-monospace,monospace;font-weight:700}.building-label.selected-label{fill:#ffcb6e;stroke-width:3px}
   .compass,.zoom,.map-mode,.map-footer{position:absolute;z-index:2;background:#13232eea;box-shadow:0 2px 12px #0003;border:1px solid #61737e6b;border-radius:7px;color:#fff}.compass{top:12px;right:12px;width:40px;padding:5px 0;text-align:center;display:grid;justify-items:center;gap:0}.compass span{font-size:26px;line-height:1;color:#f4b24e}.compass strong{font-size:11px}
   .zoom{right:12px;top:77px;display:grid;overflow:hidden}.zoom button{background:none;border:none;border-radius:0;padding:8px 12px;font-size:20px;line-height:1.1}.zoom button+button{border-top:1px solid #63747d55}.zoom button.fit{font-size:12px;padding:11px}.zoom button:hover{background:#405864}
   .map-mode{left:12px;top:12px;padding:7px 9px;display:flex;align-items:center;gap:7px;max-width:calc(100% - 73px);font-size:11px;flex-wrap:wrap}.map-mode button{font-size:11px;padding:5px 7px}.map-mode b{font-size:12px}.map-footer{left:12px;right:12px;bottom:12px;padding:7px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:#dae4eb}.scale{display:flex;align-items:center;gap:6px;white-space:nowrap}.scale i{display:block;height:6px;border:1px solid #e9edf1;border-top:0}
-  .legend{background:#1b2933;display:flex;flex-wrap:wrap;gap:13px;padding:10px 12px;color:#afbec7;font-size:11px;flex-shrink:0}.legend span{display:flex;align-items:center;gap:5px}.legend i{display:block;height:10px;width:14px;border:1px solid #5ef0db;background:#46d6c850}.legend i.orange{border-color:#ffbe58;background:#ffc16366}.legend i.track{height:0;border:0;border-top:2px dashed #fc8b43;background:none}
+  .legend{background:#1b2933;display:flex;flex-wrap:wrap;gap:13px;padding:10px 12px;color:#afbec7;font-size:11px;flex-shrink:0}.legend span{display:flex;align-items:center;gap:5px}.legend i{display:block;height:10px;width:14px;border:1px solid #5ef0db;background:#46d6c850}.legend i.orange{border-color:#ffbe58;background:#ffc16366}
   aside{min-width:0;overflow:auto;background:#16232d;border-left:1px solid #344550;padding:14px;display:flex;flex-direction:column;gap:11px}.sidebar-header{display:flex;align-items:center;justify-content:space-between;gap:5px}.sidebar-header h2{font-size:17px;margin:0}.sidebar-header span{font-size:11px;color:#849daa}
   .tools button{flex:1;font-size:12px;padding:8px 7px}.detail{border:1px solid #344654;background:#1d2c37;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:10px}.detail h3{font-size:17px;line-height:1.3;margin:0;overflow-wrap:anywhere}.detail p{margin:0}.detail-top{display:flex;align-items:center;justify-content:space-between;gap:6px}.ref{font-size:11px;font-weight:750;color:#ffc573;letter-spacing:.05em;font-family:ui-monospace,monospace}.tag{font-size:10px;border-radius:4px;padding:3px 5px;background:#33544e;color:#b5e8d7;white-space:nowrap}.tag.draft{background:#5c452a;color:#ffd59b}
   .coords{display:grid;grid-template-columns:1fr 1fr;gap:8px;color:#b2c0c9;font-size:11px}.coords span{display:block;overflow-wrap:anywhere}.coords b{display:block;color:#e7eff3;font-size:12px;font-variant-numeric:tabular-nums}.note{font-size:12px;color:#aebec9;line-height:1.5;margin:5px 0}.editing label{display:grid;gap:5px;color:#b7c8d2;font-size:11px;font-weight:600}.editing input,.editing textarea,.search input{width:100%;min-width:0;border:1px solid #455865;background:#14222c;color:#eff5f6;border-radius:5px;padding:8px;font-size:12px}.editing select{width:100%;min-width:0;font-size:11px;white-space:normal}.field-row{display:grid;grid-template-columns:1fr 1.25fr;gap:8px}.editing textarea{resize:vertical}
   .error,.status{padding:8px 10px;border-radius:5px;font-size:12px;line-height:1.4}.error{background:#3e2729;color:#ffb2af;border:1px solid #704044}.status{background:#233b37;color:#b6ebd7;border:1px solid #426a5f}
   .catalogue{display:flex;flex-direction:column;gap:8px;flex:1;min-height:190px}.catalogue>*:not(.building-list){flex-shrink:0}.search{display:flex;gap:5px}.search input{flex:1}.search button{font-size:11px;padding:5px 9px}.filters{display:flex;gap:5px}.filters button{flex:1;font-size:11px;padding:6px}.filters button.active{border-color:#e6b064;color:#ffc76e;background:#3f3529}.result-count{font-size:11px;color:#91a9b8}.building-list{display:grid;gap:4px;min-height:0;overflow:auto;align-content:start;flex:1;padding-right:3px}.building-item{width:100%;white-space:normal;display:flex;align-items:center;gap:10px;text-align:left;padding:8px;background:#20313c;border:1px solid #30434f}.building-item.selected{border-color:#f1b653;background:#40382c}.item-ref{min-width:44px;font-family:ui-monospace,monospace;color:#f0b563;text-align:left;font-size:12px;line-height:1.2}.item-ref small{display:block;color:#90a6b3;font-size:10px;margin-top:2px}.item-name{font-weight:650;font-size:12px;flex:1;overflow-wrap:anywhere;line-height:1.3}.item-name small{display:block;color:#9caeba;font-size:10px;font-weight:400;margin-top:3px}.chev{color:#8195a0;font-size:18px}.catalogue .note{padding:6px}footer{font-size:10px;color:#8fa5b2;line-height:1.5;margin-top:auto;padding-top:7px;flex-shrink:0}aside>.detail,aside>.tools,aside>.sidebar-header,aside>.error,aside>.status{flex-shrink:0}
   @media(max-width:950px){main{grid-template-columns:minmax(0,1fr) 310px}.save-status{display:none}.layers{gap:8px}.identity h1{font-size:18px}.identity{gap:9px}.back span{display:none}}
-  @media(max-width:700px){.survey{height:auto;min-height:100dvh}header{height:auto;flex-wrap:wrap;padding:10px 12px;gap:8px}.identity h1{font-size:18px}.actions{width:100%;justify-content:flex-end}.actions button{flex:1;padding:7px;font-size:11px}main{display:flex;flex-direction:column}.map-pane{height:60dvh;min-height:360px}.map-toolbar{height:auto;min-height:44px;flex-wrap:wrap;padding:6px 9px}.layers{gap:8px}.layers label{font-size:11px}.map-toolbar select{max-width:none}.map-mode{left:7px;top:7px}.compass{right:7px;top:7px}.zoom{right:7px;top:71px}.map-footer{left:7px;right:7px;bottom:7px;font-size:10px}.map-footer span:last-child{display:none}.legend{padding:7px;gap:6px;font-size:10px}aside{border-top:1px solid #344550;border-left:0;padding:12px}.catalogue{flex:0 0 auto}.building-list{max-height:375px;overflow:auto;flex:0 0 auto}}
+  @media(max-width:700px){.survey{height:auto;min-height:100dvh}header{height:auto;flex-wrap:wrap;padding:10px 12px;gap:8px}.identity h1{font-size:18px}.actions{width:100%;justify-content:flex-end}.actions button{flex:1;padding:7px;font-size:11px}main{display:flex;flex-direction:column}.map-pane{height:72dvh;min-height:520px}.route-toolbar{padding:7px 9px}.route-key small{display:none}.route-controls{gap:5px}.route-controls label{font-size:11px}.route-controls select,.route-controls button{padding:5px 6px}.research{max-height:105px}.map-toolbar{height:auto;min-height:44px;flex-wrap:wrap;padding:6px 9px}.layers{gap:8px}.layers label{font-size:11px}.map-toolbar select{max-width:none}.map-mode{left:7px;top:7px}.compass{right:7px;top:7px}.zoom{right:7px;top:71px}.map-footer{left:7px;right:7px;bottom:7px;font-size:10px}.map-footer span:last-child{display:none}.legend{padding:7px;gap:6px;font-size:10px}aside{border-top:1px solid #344550;border-left:0;padding:12px}.catalogue{flex:0 0 auto}.building-list{max-height:375px;overflow:auto;flex:0 0 auto}}
 </style>

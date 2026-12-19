@@ -54,3 +54,40 @@ locations; the historical photo calibration has a median fit error of about
 1.7 m along Jervois/Customhouse Quay, and roofs can be displaced by oblique
 photography. Verify visible roof traces against period evidence before
 replacing a model's base. The extension is from 1988, not 1993 evidence.
+
+## Historical circuit comparison
+
+The survey now defaults to all race years, and allows selection of each
+event year (1985–1994 and 1996). The four coloured reference hypotheses are
+deliberately separate from the current game physics and track geometry.
+Use **Compare game lines** to display the actual three sampled game
+centrelines (white dashed), and **Prefer 1988 photo** to put the earlier
+registered Chaffers photo above the 1993 photo within its known coverage.
+**Copy map reference** records the clicked grid and world coordinates for
+review. Shared stretches use multicolour dashes; isolate a year to inspect
+one line.
+
+The older track was extended towards Herd Street in 1987, and the Cable
+Street approach was modified by 1991; 1993 changes were driven by waterfront
+development. The November 1996 course specifically crossed the Jervois Quay
+median on the approach to Cable Street and near Hunter Street, ran along the
+waterfront by Te Papa, and included the Union bends by Shed 22. References:
+- Wellington City Archives: https://archivesonline.wcc.govt.nz/nodes/view/937854
+- Layout chronology: https://en.wikipedia.org/wiki/Wellington_500#Layout
+- 1996 retrospective with route, photos and aerial overlay: https://www.theracetorque.com/2024/05/28-years-later-revisiting-the-wellington-street-circuit/
+- Public-domain amateur circuit schematics: https://commons.wikimedia.org/wiki/File:NZL_Wellington_1985.jpg (the filename says 1985, but the depicted Herd Street extension is inconsistent with the early-layout chronology; do not use it as exact 1985 evidence) and https://commons.wikimedia.org/wiki/File:NZL_Wellington_1996.png.
+
+Manual traces shift the line towards visible carriageways and the wharf
+access corridor, including the Union bends, and use a separate 1996
+hypothesis. The earlier gate turn, racing hairpin positions, race-specific
+temporary chicanes and the changes by 1991 and in 1994 cannot be precisely
+located from these references alone. The aerial photographs also predate
+some demolition and new roads, so some routes may appear over older
+building sites; no exact race-day widths or official lap lengths are
+claimed. The map lengths are computed approximate polyline lengths,
+not historical measurements. The circa-1987–92 and 1993–94 groups share
+provisional geometry until better documentation is available. The 1996
+hairpin is estimated near the contemporary northern wharf sheds. The grid
+and all building draft IDs remain unchanged. Land-mask checks sample
+every proposed route at intervals no greater than 2 m. Actual races and
+AI, scenery and barrier placement are not changed by this survey pass.
