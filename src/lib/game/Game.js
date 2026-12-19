@@ -25,7 +25,7 @@ export class Game {
    * opts: year, model, terrain, plus race settings from the Controls page —
    * layout (circuit key, else the one used that year), laps, damage, collisions, mirror, skids
    */
-  constructor(canvas, onHud, { year = 1990, model = 'm3', terrain = null, layout = null, laps = LAPS, damage = true, collisions = true, mirror = true, skids = true, conditions = 'random', quality = 'high' } = {}) {
+  constructor(canvas, onHud, { year = 1990, model = 'm3', terrain = null, layout = null, laps = LAPS, damage = true, collisions = true, mirror = true, skids = true, conditions = 'random', quality = 'high', historicGround = false } = {}) {
     this.opts = { damage, collisions, mirror, skids, quality };
     this.condKey = pickConditions(conditions);
     this.cond = CONDITIONS[this.condKey];
@@ -37,7 +37,7 @@ export class Game {
     this.keys = new Set();
     this.camMode = 0;
     this.free = { on: false, pos: new THREE.Vector3(), yaw: 0, pitch: 0, speed: 40 };
-    this.photoOn = true;
+    this.photoOn = !!historicGround;
     this.muted = false;
     // mouse look: yaw/pitch offsets around the car, zoom distance
     this.look = { yaw: 0, pitch: 0, zoom: 1, dragging: false, idle: 99, lx: 0, ly: 0 };
@@ -74,7 +74,7 @@ export class Game {
     scene.add(sun, sun.target);
     this.sunOffset = new THREE.Vector3(-160, 260, 120);
 
-    const world = buildScenery(scene, this.T, year, terrain);
+    const world = buildScenery(scene, this.T, year, terrain, this.photoOn);
     this.gantryLights = world.gantryLights;
     this.world = world;
     this.water = world.water;
@@ -224,7 +224,7 @@ export class Game {
       if (k === 'm') this.toggleMute();
       if (k === 'o') this.useAO = !this.useAO;
       if (k === 'p') this.togglePause();
-      if (k === 'h') {
+      if (k === 'h' && !e.repeat) {
         this.photoOn = !this.photoOn;
         this.world.setPhoto?.(this.photoOn);
       }
@@ -1044,6 +1044,7 @@ export class Game {
         m.dispose();
       });
     });
+    this.world?.disposeGround?.();
     this.renderer.dispose();
   }
 }
