@@ -8,6 +8,7 @@ export const LANDMARK_KINDS = {
   'Harbour Board Bond Store': 'bond', 'Queens Wharf retail shed': 'shed7',
   'Customhouse shed 1': 'shed11', 'Customhouse shed 2': 'shed13',
   'Queens Wharf shed (stem)': 'shed5', 'Town Hall': 'townhall',
+  'Queens Wharf Events Centre':'eventsCentre', 'Queens Wharf Retail Centre':'retailCentre', 'Shed 6':'shed6',
   'Overseas Passenger Terminal': 'terminal', 'AMP Building': 'amp',
   'Railway Station': 'station', 'NZ Post House': 'post', 'Shed 21': 'shed21',
   'Hotel Waterloo': 'hotel', 'Wellington Free Ambulance': 'ambulance',
@@ -49,6 +50,12 @@ function rect(x,z,l,d,angle) {
 const extra = (name, x, z, l, d, angle, h, from) =>
   ({name, pts:rect(x,z,l,d,angle), h, from, frontAngle:angle, style:'brick', distant:true});
 export const EXTRA_LANDMARKS = [
+  // OSM building centres (ways 38138828, 38139157, 38138812), converted
+  // through the same aerial georeference. Dimensions/orientation are estimates
+  // of the 1995 massing, not cadastral polygons or modern interior additions.
+  extra('Queens Wharf Events Centre', ...geoToWorld(-41.28556,174.77879), 105, 54, 1.43, 18, 1995),
+  extra('Queens Wharf Retail Centre', ...geoToWorld(-41.28435,174.77855), 83, 50, 1.43, 15, 1995),
+  extra('Shed 6', ...geoToWorld(-41.28542,174.77925), 98, 19, 1.43, 10, 1995),
   extra('AMP Building', -207, -372, 31, 20, 1.43, 23, 1928),
   extra('Railway Station', 119, -1060, 105, 43, 0.62, 23.5, 1937),
   extra('NZ Post House', ...geoToWorld(-41.2807324,174.7793709), 57, 39, -1.01, 67, 1971),
@@ -489,6 +496,52 @@ export function createLandmark(kind, {len:L,dep:D,h:H}){
         box('white',x,e*.4,side*(D/2+.15),.08,e*.77,.09);
       }
     }
+  } else if(kind==='eventsCentre'||kind==='retailCentre'||kind==='shed6'){
+    // 1995 shed-inspired architecture: a raised central gable, low side
+    // aisles, ribbed metal cladding and restrained glazing. No barrel roof.
+    const arena=kind==='eventsCentre', retail=kind==='retailCentre';
+    const e=arena?H*.54:retail?H*.76:H*.73;
+    const upper=arena?H*.79:e, core=arena?D*.72:D;
+    mass('concrete',.65);
+    mass('white',e-.65,L,D,0,0,.65);
+    if(arena){
+      mass('white',upper-e,L,core,0,0,e);
+      for(const side of [-1,1]){
+        const wing=(D-core)/2;
+        box('roof',0,e+.10,side*(core/2+wing/2),L,.22,wing);
+        for(let x=-L/2+2;x<L/2-1;x+=3.2)box('concrete',x,(upper+e)/2,side*(core/2+.04),.11,upper-e,.12);
+      }
+    }
+    // Pitched roof panels with the correct upward ridge and solid gable ends.
+    const rise=H-upper, span=Math.hypot(core/2,rise), pitch=Math.atan2(rise,core/2);
+    for(const side of [-1,1])box('roof',0,upper+rise/2,side*core/4,L,.22,span,0,0,side*pitch);
+    for(const side of [-1,1]){
+      const s=new THREE.Shape([new THREE.Vector2(-core/2,0),new THREE.Vector2(core/2,0),new THREE.Vector2(0,rise)]);
+      add(new THREE.ShapeGeometry(s),'white',side*L/2,upper,0,side*Math.PI/2);
+    }
+    box('slate',0,H,0,L,.16,.22);
+    all(({at,bays,line,side})=>{
+      line('concrete',.55,.8,.12);
+      line('slate',e-.18,.22,.14);
+      bays(Math.max(3,Math.round((side%2?D:L)/3.8)),(x,w,i)=>{
+        at('concrete',x,e*.54,.12,e*.83,.12);
+        if(retail){
+          for(let f=0;f<3;f++)at('glazed',x,1.85+f*(e-2.4)/3,w*.70,Math.min(2.0,e*.19),.12);
+        }else if(!arena||side%2||i%5===1){
+          at('glazed',x,e*.73,w*.64,e*.20,.12);
+        }
+        if(i%7===2)at('dark',x,1.35,w*.62,2.7,.14);
+      });
+    });
+    if(arena||retail){
+      // Recessed-looking glazed foyer bays on the plaza-facing gable ends.
+      for(const side of [-1,1]){
+        const x=side*(L/2+.07);
+        for(let i=-2;i<=2;i++)box('glazed',x,2.5,i*D*.105,.15,4.0,D*.086);
+        box('slate',x,4.85,0,.65,.24,D*.58);
+      }
+    }
+    k.g.userData.period='1995 Queens Wharf';
   } else if(kind==='yachtclub'){
     const e=H*.78;mass('white',e);roof(e,H-e,'green');
     B('granite',.6,L,D,1.2);

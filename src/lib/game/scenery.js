@@ -229,7 +229,12 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
     if (h === 0) return 0;
     const d = T.distTo(x, z);
     const f = Math.min(1, Math.max(0, (d - 40) / 80));
-    return h * f * f * (3 - 2 * f);
+    // The reclaimed Te Aro/Chaffers dockyards are flat even where the
+    // revised circuit no longer reaches. Modern DEM includes later
+    // redevelopment and is not a valid historic quay elevation.
+    const dockDistance=Math.hypot(Math.max(65-x,0,x-680),Math.max(65-z,0,z-420));
+    const q=Math.min(1,dockDistance/100);
+    return h * f * f * (3 - 2 * f) * q*q*(3-2*q);
   };
   out.groundY = groundY;
 
@@ -274,14 +279,20 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
           const x = Math.min(maxX, minX + i * step);
           const z = Math.min(maxZ, minZ + j * step);
           const k = j * nx + i;
-          pos.set([x, keep && !keep(x, z) ? -8 : groundY(x, z) + lift, z], k * 3);
+          pos.set([x, groundY(x, z) + lift, z], k * 3);
           if (uv) uv.set(uvAt(x, z), k * 2);
         }
       const idx = [];
       for (let j = 0; j < nz - 1; j++)
         for (let i = 0; i < nx - 1; i++) {
           const a = j * nx + i;
-          idx.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1);
+          // Cut off the photograph without pulling its vertices below sea
+          // level. A dropped vertex made a steep artificial wall at the seam.
+          if(keep){
+            const valid=k=>keep(pos[k*3],pos[k*3+2]);
+            if(valid(a)&&valid(a+nx)&&valid(a+1))idx.push(a,a+nx,a+1);
+            if(valid(a+1)&&valid(a+nx)&&valid(a+nx+1))idx.push(a+1,a+nx,a+nx+1);
+          }else idx.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1);
         }
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -347,9 +358,10 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
       const p = outer.geometry.attributes.position;
       for (let i = 0; i < p.count; i++) {
         const x=p.getX(i),z=p.getZ(i),e=terrain?.elevation(x,z);
-        const inPhoto=(x>B.minX+15&&x<B.maxX-15&&z>B.minZ+15&&z<B.maxZ-15)||pointInPoly(x,z,COVER88);
-        if(inPhoto&&p.getY(i)<=PHOTO_MAX_Y-1){p.setY(i,-4);continue;}
-        if(e==null?!onLand(x,z):e<.6)p.setY(i,-4);
+        const inPhoto=(x>=B.minX&&x<=B.maxX&&z>=B.minZ&&z<=B.maxZ)||pointInPoly(x,z,COVER88);
+        // Keep the underlying dry terrain continuous across both photos.
+        // Historical water takes precedence over modern DEM inside coverage.
+        if(inPhoto ? !onLand(x,z) : e==null ? !onLand(x,z) : e<.6)p.setY(i,-4);
       }
       outer.geometry.computeVertexNormals();
     }
@@ -918,7 +930,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
         { px: [[1190, 1840], [1430, 1780], [1600, 1800], [1640, 1880], [1600, 1935], [1220, 1950]] }, // beside the lagoon
         { px: [[850, 2060], [1180, 2060], [1185, 2195], [850, 2195]] }, // Taranaki St wharf
         { px: [[850, 2195], [1180, 2195], [1180, 2350], [850, 2350]], until: 1992 }, // (Te Papa site from 1993)
-        { px: [[2290, 1530], [2600, 1530], [2600, 1650], [2290, 1650]] }, // Queens Wharf root
+        { px: [[2290, 1530], [2600, 1530], [2600, 1650], [2290, 1650]], until:1994 }, // Queens Wharf root before redevelopment
         { px: [[2690, 1470], [2960, 1470], [2960, 1650], [2690, 1650]] }, // north of the Bond Store
         { px: [[1720, 1520], [2280, 1520], [2280, 1680], [1720, 1680]], until: 1989 } // before Frank Kitts Park
       ];
@@ -1006,19 +1018,29 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
     }
   }
 
-  // Queens Wharf Events Centre (opened 1995) on the root of Queens Wharf
-  if (Y.arena) {
-    const pts = [PX(2390, 1660), PX(2720, 1660), PX(2720, 1805), PX(2390, 1805)];
-    const cx = pts.reduce((s, p) => s + p[0], 0) / 4;
-    const cz = pts.reduce((s, p) => s + p[1], 0) / 4;
-    const len = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]);
-    const dep = Math.hypot(pts[3][0] - pts[0][0], pts[3][1] - pts[0][1]);
-    const ang = Math.atan2(pts[1][1] - pts[0][1], pts[1][0] - pts[0][0]);
-    addMesh(new THREE.BoxGeometry(len, 12, dep), lmMat('#dfe3e6'), cx, 6, cz, -ang);
-    const roof = addMesh(new THREE.CylinderGeometry(dep / 2, dep / 2, len, 24, 1, false, 0, Math.PI), lmMat('#9aa7b0', 0.5, 0.5), cx, 12, cz);
-    roof.rotation.set(0, -ang, Math.PI / 2);
-    roof.scale.set(1, 1, 0.35);
-    avoid.push({ x: cx, z: cz, r: 70, special: true });
+  // The two 1995 buildings and Shed 6 now use the shared landmark
+  // catalogue above, including crowd, parking and road clearance.
+  if(Y.arena){
+    // Three sail-like canopies over the plaza between the two centres.
+    // Approximate positions; only place where the historic land and track permit.
+    const sails=new THREE.Group();sails.name='Queens Wharf plaza sails';
+    const fabric=new THREE.MeshStandardMaterial({color:'#eeeae0',roughness:.85,side:THREE.DoubleSide});
+    const poleMat=lmMat('#777f81');
+    for(const x of [-48,-27,-6]){
+      const z=-419;
+      const corners=[[x-8,z-7],[x+8,z-7],[x+8,z+7],[x-8,z+7]];
+      if(!corners.every(([a,b])=>onLand(a,b)&&T.distTo(a,b)>W/2+3&&pitClear(a,b)))continue;
+      const points=[[-8,7,-7],[8,5,-7],[8,7,7],[-8,5,7],[0,8.7,0]];
+      const g=new THREE.BufferGeometry();
+      g.setAttribute('position',new THREE.Float32BufferAttribute(points.flat(),3));
+      g.setIndex([0,1,4,1,2,4,2,3,4,3,0,4]);g.computeVertexNormals();
+      const m=new THREE.Mesh(g,fabric);m.position.set(x,0,z);m.castShadow=true;sails.add(m);
+      for(const [a,h,b] of points.slice(0,4)){
+        const p=new THREE.Mesh(new THREE.CylinderGeometry(.10,.13,h,8),poleMat);
+        p.position.set(x+a,h/2,z+b);sails.add(p);
+      }
+    }
+    scene.add(sails);
   }
 
   // (the Overseas Passenger Terminal is now traced from the 1988 photo, in geodata BUILDINGS)
