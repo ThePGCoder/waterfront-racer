@@ -86,7 +86,7 @@ test('all race layouts populate real car bays and crowd cells off the driving su
       const t=new Track(layout),scene=new THREE.Scene();
       // Simulated satellite source exercises the actual hard geographic boundary,
       // shader setup and fallback without network/WebGL or an access token.
-      const terrain=layout==='grandprix'?{elevation:()=>2.5,imagery:{near:{canvas:{width:1,height:1},uvOf:(x,z)=>[(x+3200)/8000,(z+4200)/7800]}}}:null;
+      const terrain=layout!=='original'?{elevation:(x,z)=>layout==='revised'&&x>400&&x<500&&z>250&&z<420?24:2.5,imagery:{near:{canvas:{width:1,height:1},uvOf:(x,z)=>[(x+3200)/8000,(z+4200)/7800]}}}:null;
       const world=buildScenery(scene,t,years[layout],terrain);
       const g93=scene.getObjectByName('1993 land surface'),g88=scene.getObjectByName('1988 land surface');
       const streets=scene.getObjectByName('Reconstructed street surfaces');
@@ -99,6 +99,23 @@ test('all race layouts populate real car bays and crowd cells off the driving su
       if(terrain){
         assert.ok(outer.material.map.isCanvasTexture,'historic ground has an unmasked satellite backdrop');
         assert.equal(outer.geometry.attributes.uv,outer.geometry.attributes.satUV);
+      }
+      if(layout==='revised'){
+        // Simulate a modern DEM height spike across the archival photo seam.
+        assert.equal(world.groundY(430,350),0);
+        assert.equal(world.groundY(440,350),0);
+        for(const mesh of [g93,g88,outer]){
+          const p=mesh.geometry.attributes.position;let count=0;
+          for(let i=0;i<p.count;i++){
+            const x=p.getX(i),z=p.getZ(i);
+            if(x>=400&&x<=480&&z>=300&&z<=400&&onLand(x,z)){
+              assert.ok(p.getY(i)>-.4&&p.getY(i)<.01,mesh.name+' artificial seam');
+              count++;
+            }
+          }
+          assert.ok(count>0,mesh.name+' missing seam samples');
+        }
+        for(const name of ['Queens Wharf Events Centre','Queens Wharf Retail Centre','Shed 6'])assert.ok(scene.getObjectByName(name)?.isGroup,name+' missing');
       }
       const historicOuter=outer.material;
       const landmark=scene.getObjectByName('Herd St Post & Telegraph building');
