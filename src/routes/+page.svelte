@@ -22,7 +22,7 @@
 
   // ---------------- menu pages, race settings (kept on this device) ----------------
   let page = $state('race'); // race | controls | leaderboard | credits
-  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, historicGround: true, groundRevision: 1, touch: 'auto', steering: 'tilt', sensitivity: 50, quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
+  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, groundMode: 'historic', groundRevision: 2, touch: 'auto', steering: 'tilt', sensitivity: 50, quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
   let settings = $state({ ...DEFAULTS });
   try {
     const saved = JSON.parse(localStorage.getItem('w500-settings') ?? '{}');
@@ -30,7 +30,7 @@
     // Restore the original map once for existing players too, while leaving
     // their other controls and preferences alone. Subsequent choices persist.
     if (saved?.groundRevision !== DEFAULTS.groundRevision) {
-      settings.historicGround = true;
+      settings.groundMode = saved?.historicGround === false ? 'reconstructed' : 'historic';
       settings.groundRevision = DEFAULTS.groundRevision;
     }
   } catch {
@@ -381,7 +381,7 @@
     game = new Game(canvas, (h) => {
       hud = h;
       drawMap(h.map);
-    }, { year, model, terrain, layout: layoutKey, laps: settings.laps, conditions: settings.conditions, quality, damage: settings.damage, collisions: settings.collisions, mirror: settings.mirror, skids: settings.skids, historicGround: settings.historicGround });
+    }, { year, model, terrain, layout: layoutKey, laps: settings.laps, conditions: settings.conditions, quality, damage: settings.damage, collisions: settings.collisions, mirror: settings.mirror, skids: settings.skids, groundMode: settings.groundMode });
     game.useAO = settings.shading && quality !== 'low';
     loading = 'Warming up…';
     await game.ready;
@@ -773,7 +773,7 @@
               <dt><kbd>M</kbd></dt><dd>Mute</dd>
               <dt><kbd>O</kbd></dt><dd>Shading on/off</dd>
               <dt><kbd>P</kbd></dt><dd>Pause</dd>
-              <dt><kbd>H</kbd></dt><dd>Switch 3D ground / historic aerial</dd>
+              <dt><kbd>H</kbd></dt><dd>Switch Mapbox satellite / Retrolens aerial</dd>
               <dt><kbd>F</kbd></dt><dd>Free camera (race pauses)</dd>
               <dt><kbd>Enter</kbd></dt><dd>Race again after the flag</dd>
               <dt><kbd>Esc</kbd></dt><dd>Back to the menu</dd>
@@ -832,10 +832,11 @@
             <p class="note">Low: lower resolution, smaller shadows, no shading. Auto picks Medium on phones and tablets.</p>
             <h3>GROUND SCENERY</h3>
             <div class="years">
-              <button class:sel={settings.historicGround} onclick={() => (settings.historicGround = true)}>1993 aerial</button>
-              <button class:sel={!settings.historicGround} onclick={() => (settings.historicGround = false)}>3D + Mapbox</button>
+              <button class:sel={settings.groundMode==='historic'} onclick={() => (settings.groundMode='historic')}>Retrolens</button>
+              <button class:sel={settings.groundMode==='mapbox'} onclick={() => (settings.groundMode='mapbox')}>Mapbox satellite</button>
+              <button class:sel={settings.groundMode==='reconstructed'} onclick={() => (settings.groundMode='reconstructed')}>Reconstructed 3D</button>
             </div>
-            <p class="note">Original 1993 aerial (with the 1988 Chaffers extension) is the default. All improved buildings remain in both modes. Press H during a race to compare.</p>
+            <p class="note">Retrolens uses the 1993 aerial and 1988 Chaffers extension. Mapbox shows modern satellite imagery across the circuit. Reconstructed 3D uses period pavement. Buildings remain in all modes. Press H to switch between Retrolens and Mapbox.</p>
             <h3>TOUCH CONTROLS</h3>
             <div class="years">
               {#each [['auto', 'Auto'], ['on', 'Always'], ['off', 'Never']] as [v, label]}
@@ -904,7 +905,7 @@
           <li>1988 and 1993 aerial photos: Retrolens / LINZ, CC BY 3.0 NZ</li>
           <li>City ground levels: LINZ 2025 Wellington LiDAR DEM, CC BY 4.0</li>
           <li>Hills: Mapbox Terrain-DEM, or AWS Terrain Tiles (Mapzen, incl. LINZ 8 m DEM)</li>
-          <li>Satellite beyond the old photos: © Mapbox © OpenStreetMap</li>
+          <li>Satellite imagery: © Mapbox © OpenStreetMap</li>
           <li>Streets for georeferencing: © OpenStreetMap contributors (ODbL)</li>
         </ul>
         <h3>HISTORY</h3>

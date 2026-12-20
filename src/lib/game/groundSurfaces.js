@@ -88,7 +88,7 @@ export function prepareGround(geometry,terrain,mask,{park=false}={}){
 
 /** Select either ground source in one opaque pass, preserving light, shadows,
  * fog and the historical shoreline alpha test. Mapbox never supplies 3D buildings. */
-export function cleanGroundMaterial(grain,satellite,alphaMap=null){
+export function cleanGroundMaterial(grain,satellite,alphaMap=null,{fullSatellite=false}={}){
   const material=new THREE.MeshStandardMaterial({map:grain,vertexColors:true,alphaMap,alphaTest:alphaMap ? .5 : 0,roughness:1});
   if(satellite){
     material.onBeforeCompile=shader=>{
@@ -98,9 +98,10 @@ export function cleanGroundMaterial(grain,satellite,alphaMap=null){
         .replace('#include <begin_vertex>','#include <begin_vertex>\nvSatUV=satUV; vSatWeight=satWeight;');
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
         '#include <common>\nuniform sampler2D groundSatellite; varying vec2 vSatUV; varying float vSatWeight;')
-        .replace('#include <color_fragment>','#include <color_fragment>\nif(vSatWeight>=0.5) diffuseColor.rgb=texture2D(groundSatellite,vSatUV).rgb;');
+        .replace('#include <color_fragment>',`#include <color_fragment>\n${fullSatellite?'':'if(vSatWeight>=0.5) '}diffuseColor.rgb=texture2D(groundSatellite,vSatUV).rgb;`);
     };
-    material.customProgramCacheKey=()=> 'historic-waterfront-satellite-hard-cut-v2';
+    material.customProgramCacheKey=()=> fullSatellite?'waterfront-full-mapbox-v1':'historic-waterfront-satellite-hard-cut-v2';
+    material.userData.fullSatellite=fullSatellite;
     material.userData.satelliteTexture=satellite;
   }
   return material;

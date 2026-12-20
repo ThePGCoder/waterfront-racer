@@ -144,6 +144,25 @@ test('all race layouts populate real car bays and crowd cells off the driving su
           assert.doesNotMatch(shader.fragmentShader,/mix\(diffuseColor\.rgb,texture2D\(groundSatellite/);
         }
       }
+      if(terrain){
+        const oldMask=g93.material.alphaMap;
+        assert.equal(world.setGroundMode('mapbox'),true);
+        assert.equal(world.groundMode,'mapbox');
+        assert.equal(g93.material.alphaMap,oldMask,'historic shoreline is retained');
+        assert.equal(streets.visible,false);
+        assert.equal(outer.material,historicOuter);
+        for(const mesh of [g93,g88]){
+          assert.equal(mesh.material.userData.fullSatellite,true);
+          const shader={uniforms:{},vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.standard.fragmentShader};
+          mesh.material.onBeforeCompile(shader);
+          assert.ok(shader.uniforms.groundSatellite.value.isCanvasTexture);
+          assert.match(shader.fragmentShader,/diffuseColor\.rgb=texture2D\(groundSatellite,vSatUV\)/);
+          assert.doesNotMatch(shader.fragmentShader,/if\(vSatWeight/);
+        }
+      }else {
+        assert.equal(world.setGroundMode('mapbox'),false);
+        assert.equal(world.groundMode,'reconstructed');
+      }
       world.setPhoto(true);
       assert.ok(!streets.visible&&!g93.material.map.isDataTexture&&!g88.material.map.isDataTexture);
       assert.notEqual(g93.material.map,g88.material.map,'reference mode must preserve separate 1988 and 1993 photos');

@@ -250,7 +250,8 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
     const historical=mesh.material;
     prepareGround(mesh.geometry,terrain,satelliteMask,{park});
     const clean=cleanGroundMaterial(grain,park?null:satellite,mask);
-    photo.layers.push({mesh,historical,clean});
+    const mapbox=satellite?cleanGroundMaterial(grain,satellite,mask,{fullSatellite:true}):null;
+    photo.layers.push({mesh,historical,clean,mapbox});
     mesh.material=historicGround?historical:clean;
   };
   {
@@ -353,7 +354,7 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
         ? new THREE.MeshStandardMaterial({map:satellite,roughness:1})
         : new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
       if(satellite)outer.geometry.setAttribute('uv',outer.geometry.attributes.satUV);
-      photo.layers.push({mesh:outer,historical:historic,clean:modern});
+      photo.layers.push({mesh:outer,historical:historic,clean:modern,mapbox:satellite?historic:null});
       outer.material=historicGround?historic:modern;
       const p = outer.geometry.attributes.position;
       for (let i = 0; i < p.count; i++) {
@@ -1104,17 +1105,24 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
   }
 
   // Reference mode is reversible and preserves each frame's own UV/map.
-  out.setPhoto = on => {
-    for(const {mesh,historical,clean} of photo.layers)mesh.material=on?historical:clean;
-    for(const layer of photo.extras)layer.visible=!on;
-    out.historicGround=!!on;
+  out.hasMapbox=!!satellite;
+  out.setGroundMode = mode => {
+    if(!['historic','mapbox','reconstructed'].includes(mode))return false;
+    if(mode==='mapbox'&&!out.hasMapbox)return false;
+    for(const {mesh,historical,clean,mapbox} of photo.layers)mesh.material=mode==='historic'?historical:mode==='mapbox'?mapbox:clean;
+    for(const layer of photo.extras)layer.visible=mode==='reconstructed';
+    out.groundMode=mode;
+    out.historicGround=mode==='historic';
+    return true;
   };
+  // Retain the existing scenery API for reconstructed ground.
+  out.setPhoto = on => out.setGroundMode(on?'historic':'reconstructed');
   // Both versions remain alive for instant switching; release resources
   // even when the inactive variant is not attached to a scene mesh.
   out.disposeGround = () => {
-    for(const {historical,clean} of photo.layers){
+    for(const {historical,clean,mapbox} of photo.layers){
       historical.map?.dispose();historical.alphaMap?.dispose();
-      historical.dispose();clean.dispose();
+      historical.dispose();clean.dispose();if(mapbox&&mapbox!==historical)mapbox.dispose();
     }
     grain.dispose();satellite?.dispose();
   };
