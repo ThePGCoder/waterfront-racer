@@ -96,3 +96,40 @@ AI, scenery and barrier placement are not changed by this survey pass.
 The 1996 Events Centre, Retail Centre and Shed 6 are placed from OSM building centres (ways 38138828, 38139157, 38138812) using the existing aerial georeference. The 1995 centres have shed-inspired gabled roofs and lower wings rather than the previous oversized barrel roof. Approximate dimensions and original facade details are not a verified 1996 architectural survey; Shed 6 is added to the 1996 scene only in this pass to preserve the earlier traced catalogue. The three plaza sails are based on the Wellington City Council maritime heritage trail. See https://www.wellingtonnz.com/venues-wellington/our-venues/tsb-arena and https://mapcarta.com/W38138828 and https://mapcarta.com/W38139157 and https://mapcarta.com/W38138812. Historic aerial textures remain unchanged. The Chaffers reclaimed area uses a shared flat ground datum with a smooth transition into surrounding terrain. Photo meshes no longer drop rejected vertices to -8m, and the underlying dry terrain remains continuous across the 1988/1993 seam. The playable route geometry is unchanged.
 
 The full current OSM outlines were fetched and transformed to world coordinates: oriented bounding extents approximately 119 × 65 m (Events Centre), 89 × 56 m (Retail Centre), and 103 × 23 m (Shed 6). The model uses smaller core rectangles of 105 × 54, 83 × 50, and 98 × 19 m to avoid including later appendages or overlapping neighbouring sheds. Current mapping is not evidence of the exact 1996 perimeter. OpenStreetMap data © OpenStreetMap contributors (ODbL), https://www.openstreetmap.org/copyright.
+
+## Street-aligned survey index
+
+The 1993 survey now opens with named streets and 29 street/wharf reference
+blocks instead of the square-metre grid and overlapping race route layers.
+Use **Jump to street / block**, search a street/building/block code, or click
+a block to see its buildings. Building IDs and individual outlines remain
+unchanged. The 50 m grid and circuit comparison are still optional layers.
+Building exports keep the original v1 coordinates/grid and add computed
+hyphenated block IDs (e.g. W-03, distinct from old grid W03), names and nearest named street. Older saved drafts still import.
+
+The street and block polygons are independent annotations on the calibrated
+game photo: cross-street and quay traces, visible wharf edges and open-yard
+divisions. They are not legal cadastral boundaries, official road reserve
+widths or changes to the simulator geometry. The more uncertain side
+streets and the earlier Chaffers/Clyde Quay reference traces are dashed.
+For the eastern docks, the separate 1988 aerial is explicitly identified;
+it must not be interpreted as establishing the 1993 street pattern. Some
+streets are only traced within the area of interest. The actual ground
+footprint of a tall building may differ from its displaced roof photograph.
+
+Historical references used to identify names and relationships:
+- WCC survey branch 1989–1992 aerial transparencies, scale 1:500:
+  https://archivesonline.wcc.govt.nz/nodes/view/1951
+- January 1992 sheet 36.55: https://archivesonline.wcc.govt.nz/nodes/view/10216
+- Heritage NZ wharf gates and railings, identifying quays and street intersections:
+  https://www.heritage.org.nz/list-details/1447/1447
+- National Library's 1933 Te Aro reclamation plan records the historic Cable,
+  Barnett, Chaffers and Herd street names:
+  https://natlib.govt.nz/records/22894375
+- WCC 1971–73 record sheets include older property boundaries, street
+  addresses and footprints: https://archivesonline.wcc.govt.nz/nodes/view/1568
+
+Those archival series are leads for subsequent measured boundary work; no
+unverified lot lines have been fabricated. The map remains a building-survey
+tool, not a legal survey, and users can correct outlines using the existing
+trace-and-export workflow.

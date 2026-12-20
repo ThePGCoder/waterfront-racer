@@ -3,6 +3,7 @@
 // The JPEG is downsampled; always use the ORIGINAL 4925 x 2871 calibration.
 import { AERIAL, AERIAL88, COVER88 } from './geodata.js';
 import { activeBuildings, LANDMARK_KINDS } from './waterfrontLandmarks.js';
+import { locationContext } from './streetSurvey.js';
 
 const S=AERIAL.metresPerPx;
 export const GRID_SIZE=50;
@@ -61,7 +62,7 @@ export function footprintBounds(pts){
 export function buildingCatalogue(year=1993){
   return activeBuildings(year).map((b,i)=>{
     const pts=ringForBuilding(b),c=centroid(pts);
-    return {id:'B'+String(i+1).padStart(3,'0'),sourceKey:b.name,name:b.name,height:b.h,style:b.style||'',pts,geometry:'base',hasDetailedModel:!!LANDMARK_KINDS[b.name],source:'existing-game',notes:'',from:b.from??null,until:b.until??null,grid:gridAt(...c)?.label??'Outside',center:c,lean:b.lean??0};
+    return {id:'B'+String(i+1).padStart(3,'0'),sourceKey:b.name,name:b.name,height:b.h,style:b.style||'',pts,geometry:'base',hasDetailedModel:!!LANDMARK_KINDS[b.name],source:'existing-game',notes:'',from:b.from??null,until:b.until??null,grid:gridAt(...c)?.label??'Outside',center:c,lean:b.lean??0,...locationContext(c)};
   });
 }
 // Reject crossed edges and duplicate vertices before handing a footprint to Three.js.
@@ -90,7 +91,7 @@ export function normalizeRecord(input){
   const height=input.height==null||input.height===''?null:Number(input.height);
   if(height!==null&&(!Number.isFinite(height)||height<=0||height>500))throw new Error('Height must be between 0 and 500 m.');
   const c=centroid(pts),pixel=worldToPixel(...c);
-  return {id:input.id.slice(0,80),sourceKey:typeof input.sourceKey==='string'?input.sourceKey.slice(0,200):null,name:String(input.name??'').trim().slice(0,200)||'Unnamed building',height,style:String(input.style??'').slice(0,80),geometry,source:input.source==='1988'?'1988':'1993',notes:String(input.notes??'').slice(0,2500),pts,center:c.map(v=>round(v)),grid:gridAt(...c)?.label??'Outside',area:geometry==='pin'?null:round(polygonArea(pts)),originalPixel:pixel.map(v=>round(v,1))};
+  return {id:input.id.slice(0,80),sourceKey:typeof input.sourceKey==='string'?input.sourceKey.slice(0,200):null,name:String(input.name??'').trim().slice(0,200)||'Unnamed building',height,style:String(input.style??'').slice(0,80),geometry,source:input.source==='1988'?'1988':'1993',notes:String(input.notes??'').slice(0,2500),pts,center:c.map(v=>round(v)),grid:gridAt(...c)?.label??'Outside',area:geometry==='pin'?null:round(polygonArea(pts)),originalPixel:pixel.map(v=>round(v,1)),...locationContext(c)};
 }
 export function exportSurvey(records){
   return {schema:'waterfront-racer-building-survey',version:SURVEY_VERSION,referenceYear:1993,coordinateFrame:{units:'metres',axes:'x east, z south; y elevation',aerialOriginal:AERIAL,gridOrigin:GRID_ORIGIN,gridMetres:GRID_SIZE},records:records.map(normalizeRecord)};
@@ -108,5 +109,5 @@ export function mergeCatalogue(catalogue,drafts){
 }
 export function referenceText(record){
   const c=centroid(record.pts),[u,v]=worldToPixel(...c);
-  return [record.grid+' · '+record.id+' — '+record.name,'World centre: x '+round(c[0])+' m, z '+round(c[1])+' m','1993 calibration pixel: u '+round(u,1)+', v '+round(v,1),record.height?'Height: '+record.height+' m':'Height: unknown','Outline: '+record.geometry+'; '+record.pts.map(p=>'['+p.map(n=>round(n)).join(', ')+']').join(', '),record.notes?'Notes: '+record.notes:''].filter(Boolean).join('\n');
+  return [[record.blockId,record.grid,record.id].filter(Boolean).join(' · ')+' — '+record.name,record.blockName?'Survey block: '+record.blockName:'',record.nearStreet?'Near: '+record.nearStreet+' (approximate)':'','World centre: x '+round(c[0])+' m, z '+round(c[1])+' m','1993 calibration pixel: u '+round(u,1)+', v '+round(v,1),record.height?'Height: '+record.height+' m':'Height: unknown','Outline: '+record.geometry+'; '+record.pts.map(p=>'['+p.map(n=>round(n)).join(', ')+']').join(', '),record.notes?'Notes: '+record.notes:''].filter(Boolean).join('\n');
 }
