@@ -161,3 +161,10 @@ Drafts include source, address evidence, historical review status, storeys, roof
 type, first/last year, coordinates and measured dimensions. The v1 survey
 format and local-storage key remain compatible; exports can be brought back for
 review. No live racing-scene models or circuit paths are written by the editor.
+
+
+## Street-aligned scenery corrections
+
+The live catalogue and scene now share explicit visual footprint fits for 31 traced buildings along the quay, cross streets and Cable/Wakefield blocks. These are clipped to the working street corridors, not measured property boundaries. The unmodified aerial traces remain in geodata.js. Larger reductions and unresolved named landmark overlaps are noted in the survey; the historic circuit centreline and era layouts are unchanged. The dock-access background road ends west of the terminal rather than running through it.
+
+The 2007 GWRC consent urban design review §§2.5.16–18 gives the original Overseas Passenger Terminal as 191 m main volume, 224 m including the lower southern elements, and 16.8 m wide. The model uses those dimensions, a lower southern wing, and the 1988 wharf axis. Exact height, roof details and position remain estimates. Source: https://www.gw.govt.nz/assets/Documents/2009/07/4948_CapitalWharfLimi_s9964.pdf . The wharf itself was 256 m by 35.5 m, not the building.

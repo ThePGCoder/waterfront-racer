@@ -417,7 +417,7 @@ export function buildTracedCity(scene, year, faceToward, keepClear = (p) => p, y
       const nx = -Math.sin(box.ang);
       const nz = Math.cos(box.ang); // one of the two long-side normals
       const facing = (fx - box.cx) * nx + (fz - box.cz) * nz > 0 ? 1 : -1;
-      grp.rotation.y = Math.atan2(nx * facing, nz * facing);
+      grp.rotation.y = kind === 'terminal' ? -box.ang : Math.atan2(nx * facing, nz * facing);
       add(grp);
       byName.set(b.name, grp);
       continue;

@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GEO, BUILDINGS } from './geodata.js';
+import { applyStreetFit, TERMINAL_DIMENSIONS } from './buildingFootprintCorrections.js';
 
 export const LANDMARK_KINDS = {
   'Harbour Board Bond Store': 'bond', 'Queens Wharf retail shed': 'shed7',
@@ -93,7 +94,7 @@ export const activeBuildings = year => [
   // relocated hotel; the circuit's schematic Cable St alignment differs
   // slightly from the modern survey so the hotel is fitted south of it.
   {name:'Cable St skylit shed (remaining block)',pts:[[272.43,389],[370.49,389],[370.49,427.2],[272.43,427.2]],h:10,style:'warehouse',from:1993}
-].filter(b=>(!b.from||year>=b.from)&&(!b.until||year<=b.until));
+].map(applyStreetFit).filter(b=>(!b.from||year>=b.from)&&(!b.until||year<=b.until));
 
 const PALETTE = {
   brick: ['#864a3c','brick'], rust: ['#9e6250','brick'], buff: ['#c2aa88','stone'],
@@ -369,16 +370,30 @@ export function createLandmark(kind, {len:L,dep:D,h:H}){
     B('granite',pod,L,D,.55);B('concrete',H,tw,td,.5);
     mass('concrete',1.9,tw*.3,td*.35,0,0,H);
   } else if(kind==='terminal'){
-    const top=H*.85;mass('concrete',top);B('white',H-.75,L,D,1.5);
-    all(({at,line,bays,side})=>{
-      line('granite',1.15,.75);
-      for(const y of [top*.35,top*.72]){
-        line('dark',y,top*.22,.12);
-        bays(Math.max(2,Math.round((side%2?D:L)/3.1)),(x,s,i)=>at(i%5===1?'litglass':'glazed',x,y,s*.85,top*.17,.11,.15));
+    // Main 191m passenger hall, with the lower 33m landward wing.
+    // Local +x points south along the wharf; no modern apartment massing.
+    const main=L*TERMINAL_DIMENSIONS.mainLength/TERMINAL_DIMENSIONS.length;
+    const wing=L-main, mx=-wing/2, wx=main/2, top=H*.85;
+    mass('concrete',top,main,D,mx);
+    B('white',top+.22,main,D,.44,mx);
+    mass('concrete',top*.58,wing,D,wx);
+    B('white',top*.58+.18,wing,D,.36,wx);
+    for(const side of [-1,1]){
+      for(const y of [top*.32,top*.73]){
+        box('dark',mx,y,side*(D/2+.035),main,top*.21,.07);
+        const n=Math.max(2,Math.round(main/3.1)),step=main/n;
+        for(let i=0;i<n;i++)box(i%5===1?'litglass':'glazed',-L/2+(i+.5)*step,y,side*(D/2+.10),step*.84,top*.17,.09);
+        // Place glazing on the exterior rather than at the hall centre.
+        // The dark continuous band provides the shadow line behind it.
       }
-      line('white',top*.52,.5);
-    });
-    label('OVERSEAS PASSENGER TERMINAL',H-.72,Math.min(26,L*.6));
+      box('white',mx,top*.52,side*(D/2+.10),main,.45,.20);
+      box('granite',mx,1.15,side*(D/2+.07),main,.75,.14);
+      box('glazed',wx,top*.35,side*(D/2+.07),wing*.85,top*.18,.12);
+    }
+    // A stepped roof and shallow end glazing preserve the low liner silhouette.
+    B('white',top+.55,main*.84,D*.78,.28,mx);
+    box('glazed',-L/2-.05,top*.60,0,.10,top*.28,D*.78);
+    label('OVERSEAS PASSENGER TERMINAL',top-.25,Math.min(26,main*.6));
   } else if(kind==='herd'){
     // Interwar Moderne / Art Deco: chamfered western corner, stepped wings,
     // stacked horizontal glazing, concrete piers and a recessed sixth floor.

@@ -64,7 +64,7 @@ export function footprintBounds(pts){
 export function buildingCatalogue(year=1993){
   return activeBuildings(year).map((b,i)=>{
     const pts=ringForBuilding(b),c=centroid(pts);
-    return {id:'B'+String(i+1).padStart(3,'0'),sourceKey:b.name,name:b.name,height:b.h,style:b.style||'',pts,geometry:'base',hasDetailedModel:!!LANDMARK_KINDS[b.name],source:'existing-game',notes:'',from:b.from??null,until:b.until??null,grid:gridAt(...c)?.label??'Outside',center:c,lean:b.lean??0,metrics:footprintMetrics(pts),address:'',addressSource:'unknown',reviewStatus:'approximate',roof:'unknown',storeys:null,linzId:null,coordinate:toLonLat(...c),...locationContext(c)};
+    return {id:'B'+String(i+1).padStart(3,'0'),sourceKey:b.name,name:b.name,height:b.h,style:b.style||'',pts,geometry:'base',hasDetailedModel:!!LANDMARK_KINDS[b.name],source:'existing-game',notes:b.fitNote||'',from:b.from??null,until:b.until??null,grid:gridAt(...c)?.label??'Outside',center:c,lean:b.lean??0,metrics:footprintMetrics(pts),address:'',addressSource:'unknown',reviewStatus:'approximate',roof:'unknown',storeys:null,linzId:null,coordinate:toLonLat(...c),...locationContext(c)};
   });
 }
 // Reject crossed edges and duplicate vertices before handing a footprint to Three.js.
