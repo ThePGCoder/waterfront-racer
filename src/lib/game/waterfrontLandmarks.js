@@ -53,9 +53,9 @@ export const EXTRA_LANDMARKS = [
   // OSM building centres (ways 38138828, 38139157, 38138812), converted
   // through the same aerial georeference. Dimensions/orientation are estimates
   // of the 1995 massing, not cadastral polygons or modern interior additions.
-  extra('Queens Wharf Events Centre', ...geoToWorld(-41.28556,174.77879), 86, 40, 1.43, 18, 1995),
-  extra('Queens Wharf Retail Centre', ...geoToWorld(-41.28435,174.77855), 92, 38, 1.43, 15, 1995),
-  extra('Shed 6', ...geoToWorld(-41.28542,174.77925), 72, 17, 1.43, 10, 1995),
+  extra('Queens Wharf Events Centre', ...geoToWorld(-41.28556,174.77879), 105, 54, 1.43, 18, 1995),
+  extra('Queens Wharf Retail Centre', ...geoToWorld(-41.28435,174.77855), 83, 50, 1.43, 15, 1995),
+  extra('Shed 6', ...geoToWorld(-41.28542,174.77925), 98, 19, 1.43, 10, 1995),
   extra('AMP Building', -207, -372, 31, 20, 1.43, 23, 1928),
   extra('Railway Station', 119, -1060, 105, 43, 0.62, 23.5, 1937),
   extra('NZ Post House', ...geoToWorld(-41.2807324,174.7793709), 57, 39, -1.01, 67, 1971),
