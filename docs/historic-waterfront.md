@@ -133,3 +133,31 @@ Those archival series are leads for subsequent measured boundary work; no
 unverified lot lines have been fabricated. The map remains a building-survey
 tool, not a legal survey, and users can correct outlines using the existing
 trace-and-export workflow.
+
+## Editable footprint and modern reference layers
+
+On `/survey`, selecting a building reveals its exact draft polygon, square
+corner grips, a centre move grip and a rotation grip. Drag individual corners,
+translate the full polygon, rotate it (Shift snaps to 15°), or enter the centre
+and long-axis angle numerically. Insert or remove corners and undo geometry
+changes. A Three.js massing preview extrudes the footprint to the entered height
+(or a clearly labelled 10 m placeholder); recorded roof styles are not yet
+modelled. Dimensions are minimum-area bounding-rectangle dimensions; the angle
+is clockwise from the game's positive x axis, modulo 180°.
+
+Enable **Modern reference → Load LINZ in view** for current LINZ NZ Building
+Outlines (roof polygons) and NZ Addresses (points), both CC BY 4.0. These are
+present-day references, not evidence of 1993 ground footprints or addresses.
+The requests use WGS84 and the existing game coordinate transform. Reference
+points can be selected, addresses attached, and simple roof polygons copied into
+a draft. Complex roofs with holes are deliberately not copied as solids. The
+optional snap toggle snaps a dragged corner to the nearest visible modern roof
+vertex. A WGS84 GeoJSON import is available if the live service is unavailable.
+Mapbox Streets can optionally be blended with the aerial using an existing
+VITE_MAPBOX_TOKEN or a public pk. token supplied in the editor; no secret token
+is needed. Alignment is limited by the existing aerial calibration.
+
+Drafts include source, address evidence, historical review status, storeys, roof
+type, first/last year, coordinates and measured dimensions. The v1 survey
+format and local-storage key remain compatible; exports can be brought back for
+review. No live racing-scene models or circuit paths are written by the editor.
