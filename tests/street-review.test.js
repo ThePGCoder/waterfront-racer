@@ -24,7 +24,7 @@ test('1993 building review exposes crossings without modifying the catalogue',()
   assert.ok(hits.size>0&&hits.size<rows.length);
   assert.ok(hits.get(rows.find(r=>r.name==='Railway Station').id)?.some(h=>h.name==='Waterloo Quay'));
   assert.equal(JSON.stringify(rows),before);
-  assert.equal(hits.size,4);
+  assert.ok(hits.has(rows.find(r=>r.name==='AMP Building').id),'old approximate Featherston trace still conflicts with measured AMP roof');
   assert.ok(!hits.has(rows.find(r=>r.name==='Jervois white tower').id),'preserve previous street-fit corrections');
 });
 

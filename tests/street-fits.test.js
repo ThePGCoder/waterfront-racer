@@ -12,7 +12,7 @@ test('street fits are valid and shared by the 1993 catalogue and live scene',()=
     assert.ok(validFootprint(b.pts),b.name);
     const draft=catalogue.find(c=>c.name===b.name);
     assert.deepEqual(draft.pts,b.pts,b.name);
-    assert.match(draft.notes,/Street-aligned/);
+    assert.match(draft.notes,b.fitNote?.startsWith('LINZ')?/LINZ \/ WCC/:/Street-aligned/);
   }
 });
 test('original terminal is 224m by 16.8m and lies on the historic wharf',()=>{

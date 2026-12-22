@@ -4,6 +4,7 @@
 import { AERIAL, AERIAL88, COVER88 } from './geodata.js';
 import { activeBuildings, LANDMARK_KINDS } from './waterfrontLandmarks.js';
 import { locationContext } from './streetSurvey.js';
+import { researchFor } from './landmarkResearch.js';
 import { footprintMetrics } from './footprintEditor.js';
 import { toLonLat } from './terrain.js';
 
@@ -61,10 +62,10 @@ export function centroid(pts){
 export function footprintBounds(pts){
   return {minX:Math.min(...pts.map(p=>p[0])),maxX:Math.max(...pts.map(p=>p[0])),minZ:Math.min(...pts.map(p=>p[1])),maxZ:Math.max(...pts.map(p=>p[1]))};
 }
-export function buildingCatalogue(year=1993){
-  return activeBuildings(year).map((b,i)=>{
-    const pts=ringForBuilding(b),c=centroid(pts);
-    return {id:'B'+String(i+1).padStart(3,'0'),sourceKey:b.name,name:b.name,height:b.h,style:b.style||'',pts,geometry:'base',hasDetailedModel:!!LANDMARK_KINDS[b.name],source:'existing-game',notes:b.fitNote||'',from:b.from??null,until:b.until??null,grid:gridAt(...c)?.label??'Outside',center:c,lean:b.lean??0,metrics:footprintMetrics(pts),address:'',addressSource:'unknown',reviewStatus:'approximate',roof:'unknown',storeys:null,linzId:null,coordinate:toLonLat(...c),...locationContext(c)};
+export function buildingCatalogue(year=1993,{research=true}={}){
+  return activeBuildings(year,{research}).map((b,i)=>{
+    const pts=ringForBuilding(b),c=centroid(pts),evidence=research?researchFor(b.name):null;
+    return {id:'B'+String(i+1).padStart(3,'0'),sourceKey:b.name,name:b.name,height:b.h,style:b.style||'',pts,geometry:'base',hasDetailedModel:!!LANDMARK_KINDS[b.name],source:'existing-game',notes:b.fitNote||'',from:b.from??null,until:b.until??null,grid:gridAt(...c)?.label??'Outside',center:c,lean:b.lean??0,metrics:footprintMetrics(pts),address:evidence?.address??'',addressSource:evidence?.address?'modern-linz':'unknown',reviewStatus:'approximate',research:evidence,roof:'unknown',storeys:null,linzId:null,coordinate:toLonLat(...c),...locationContext(c)};
   });
 }
 // Reject crossed edges and duplicate vertices before handing a footprint to Three.js.
@@ -121,5 +122,5 @@ export function mergeCatalogue(catalogue,drafts){
 }
 export function referenceText(record){
   const c=centroid(record.pts),[u,v]=worldToPixel(...c);
-  return [[record.blockId,record.grid,record.id].filter(Boolean).join(' · ')+' — '+record.name,record.blockName?'Survey block: '+record.blockName:'',record.nearStreet?'Near: '+record.nearStreet+' (approximate)':'','World centre: x '+round(c[0])+' m, z '+round(c[1])+' m','1993 calibration pixel: u '+round(u,1)+', v '+round(v,1),record.address?'Address: '+record.address+' ('+record.addressSource+')':'',record.reviewStatus?'Review status: '+record.reviewStatus:'',record.metrics?'Dimensions: '+round(record.metrics.length,2)+' × '+round(record.metrics.width,2)+' m; long-axis rotation '+round(record.metrics.rotation,1)+'° clockwise from game east':'',record.from||record.until?'Historical range: '+(record.from??'unknown')+'–'+(record.until??'unknown'):'',record.height?'Height: '+record.height+' m':'Height: unknown','Outline: '+record.geometry+'; '+record.pts.map(p=>'['+p.map(n=>round(n)).join(', ')+']').join(', '),record.notes?'Notes: '+record.notes:''].filter(Boolean).join('\n');
+  return [[record.blockId,record.grid,record.id].filter(Boolean).join(' · ')+' — '+record.name,record.blockName?'Survey block: '+record.blockName:'',record.nearStreet?'Near: '+record.nearStreet+' (approximate)':'','World centre: x '+round(c[0])+' m, z '+round(c[1])+' m','1993 calibration pixel: u '+round(u,1)+', v '+round(v,1),record.address?'Address: '+record.address+' ('+record.addressSource+')':'',record.reviewStatus?'Review status: '+record.reviewStatus:'',record.metrics?'Dimensions: '+round(record.metrics.length,2)+' × '+round(record.metrics.width,2)+' m; long-axis rotation '+round(record.metrics.rotation,1)+'° clockwise from game east':'',record.from||record.until?'Historical range: '+(record.from??'unknown')+'–'+(record.until??'unknown'):'',record.height?'Height: '+record.height+' m':'Height: unknown','Outline: '+record.geometry+'; '+record.pts.map(p=>'['+p.map(n=>round(n)).join(', ')+']').join(', '),record.research?.name?'Documented site: '+record.research.name+' · '+record.research.address:'',record.research?.year?'Documented construction/opening: '+record.research.year:'',record.research?.modern?'Modern roof reference: LINZ '+record.research.modern.id+' · '+record.research.modern.angle+'° · '+record.research.modern.length+' × '+record.research.modern.width+' m (not historical ground footprint)':'',record.research?.source?'Historical source: '+record.research.source:'',record.notes?'Notes: '+record.notes:''].filter(Boolean).join('\n');
 }

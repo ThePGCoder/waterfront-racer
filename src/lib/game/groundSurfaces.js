@@ -2,6 +2,8 @@
 // photos remain optional reference layers; modern satellite imagery is only
 // allowed outside the reconstructed streets and landmark area.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RESEARCHED_ROADS } from './landmarkResearch.js';
 import { STREETS } from './geodata.js';
 import { SURVEY_STREETS } from './streetSurvey.js';
 import { activeBuildings, LANDMARK_KINDS } from './waterfrontLandmarks.js';
@@ -174,7 +176,7 @@ export function buildReconstructedStreets(scene,track,groundY,grain){
 // A non-physical survey layer. Unlike pavement, this never hides the
 // historic air photo or claims to represent measured road widths.
 export function buildStreetGuide(scene,groundY){
-  const group=new THREE.Group();group.name='Historical street reference (approximate)';
+  const group=new THREE.Group();group.name='Historical (cyan/amber) and western modern LINZ (green) street references';
   const solid=new THREE.MeshBasicMaterial({color:'#6aebff',side:THREE.DoubleSide,transparent:true,opacity:.92,depthWrite:false,fog:false,toneMapped:false});
   const uncertain=new THREE.MeshBasicMaterial({color:'#ffc16b',side:THREE.DoubleSide,transparent:true,opacity:.94,depthWrite:false,fog:false,toneMapped:false});
   const band=new THREE.MeshBasicMaterial({color:'#57cee8',side:THREE.DoubleSide,transparent:true,opacity:.19,depthWrite:false,fog:false,toneMapped:false});
@@ -190,6 +192,16 @@ export function buildStreetGuide(scene,groundY){
     add(ribbonGeometry(s.pts,-4,4,y,land),band,4);
     add(ribbonGeometry(s.pts,-.65,.65,(x,z)=>y(x,z)+.025,(ps,d)=>land(ps)&&(!approx||Math.floor(d/7)%2===0)),approx?uncertain:solid,5);
   }
+  // The eastern 1988 landmask is not yet georeferenced accurately enough.
+  // Render modern reference only on the overlapping western study area;
+  // one merged mesh avoids adding hundreds of draw calls.
+  const surveyed=new THREE.MeshBasicMaterial({color:'#70f1a0',side:THREE.DoubleSide,transparent:true,opacity:.82,depthWrite:false,fog:false,toneMapped:false});
+  const lines=[];
+  for(const s of RESEARCHED_ROADS){
+    const g=ribbonGeometry(s.pts,-.40,.40,(x,z)=>y(x,z)+.06,(ps,d)=>ps.every(p=>p[0]<375)&&land(ps)&&Math.floor(d/5)%2===0);
+    if(g.attributes.position.count)lines.push(g);else g.dispose();
+  }
+  if(lines.length){add(mergeGeometries(lines,false),surveyed,6);lines.forEach(g=>g.dispose());}else surveyed.dispose();
   if(!group.children.some(m=>m.material===uncertain))uncertain.dispose();
   if(!group.children.some(m=>m.material===solid))solid.dispose();
   if(!group.children.some(m=>m.material===band))band.dispose();

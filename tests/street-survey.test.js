@@ -38,7 +38,7 @@ test('street lookup distinguishes nearby streets from harbour and earlier-only d
 test('all existing buildings have named context while legacy grid and export remain stable',()=>{
   const catalogue=buildingCatalogue(1993);
   assert.equal(catalogue.length,74);
-  assert.ok(catalogue.every(b=>b.blockId&&b.grid===gridAt(...b.center).label));
+  assert.ok(catalogue.every(b=>(b.blockId||b.research?.apply&&b.nearStreet)&&b.grid===gridAt(...b.center).label));
   const bond=catalogue.find(r=>r.name==='Harbour Board Bond Store');
   assert.equal(bond.blockId,'W-03');
   const old=normalizeRecord({id:'old',name:'Warehouse',pts:[[25,-330],[28,-330],[28,-340],[25,-340]],geometry:'base'});

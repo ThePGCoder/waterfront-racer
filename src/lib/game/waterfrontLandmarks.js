@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GEO, BUILDINGS } from './geodata.js';
+import { applyResearchFit } from './landmarkResearch.js';
 import { applyStreetFit, TERMINAL_DIMENSIONS } from './buildingFootprintCorrections.js';
 
 export const LANDMARK_KINDS = {
@@ -87,14 +88,14 @@ const ERA_OVERRIDES = {
   'Cable St skylit shed':{until:1992},
 };
 // Use the same active footprints for architecture, parked cars and crowds.
-export const activeBuildings = year => [
+export const activeBuildings = (year, {research=true}={}) => [
   ...BUILDINGS.filter(b=>!REPLACED_TRACES.has(b.name)).map(b=>({...b,...ERA_OVERRIDES[b.name]})),
   ...EXTRA_LANDMARKS,
   // Retain the south portion of the large industrial block, behind the
   // relocated hotel; the circuit's schematic Cable St alignment differs
   // slightly from the modern survey so the hotel is fitted south of it.
   {name:'Cable St skylit shed (remaining block)',pts:[[272.43,389],[370.49,389],[370.49,427.2],[272.43,427.2]],h:10,style:'warehouse',from:1993}
-].map(applyStreetFit).filter(b=>(!b.from||year>=b.from)&&(!b.until||year<=b.until));
+].map(applyStreetFit).map(b=>research?applyResearchFit(b):b).filter(b=>(!b.from||year>=b.from)&&(!b.until||year<=b.until));
 
 const PALETTE = {
   brick: ['#864a3c','brick'], rust: ['#9e6250','brick'], buff: ['#c2aa88','stone'],

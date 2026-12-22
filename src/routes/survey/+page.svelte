@@ -4,6 +4,7 @@
   import SurveyBuildingPreview from '$lib/components/SurveyBuildingPreview.svelte';
   import {moveOutline,rotateOutline,moveCorner,insertCorner,angleDelta,rotationHandle,footprintMetrics,shortestAxisTurn} from '$lib/game/footprintEditor.js';
   import {loadLinz,parseLinzGeoJSON,toLonLat} from '$lib/game/surveyReference.js';
+  import { LANDMARK_RESEARCH, RESEARCHED_ROADS } from '$lib/game/landmarkResearch.js';
   import { streetReview, streetCrossings, nearestStreetAxis } from '$lib/game/streetReview.js';
   import { SURVEY_BLOCKS, SURVEY_STREETS, STREET_SOURCES, blockAt, nearestStreet, locationContext } from '$lib/game/streetSurvey.js';
   import { YEARS, pointInPoly } from '$lib/game/track.js';
@@ -15,6 +16,9 @@
   } from '$lib/game/survey.js';
 
   const catalogue=buildingCatalogue(1993);
+  const documentedCount=catalogue.filter(r=>r.research?.status==='documented').length;
+  const correctedCount=catalogue.filter(r=>r.research?.apply).length;
+  const candidateCount=catalogue.filter(r=>r.research?.status==='candidate').length;
   const gamePaths=gameRouteGroups('all').map(r=>({...r,path:pathForPoints(r.points)}));
   const routePaths=ROUTE_GROUPS.map(r=>({...r,path:pathForPoints(r.points)}));
   function gameForYear(year){return year==='all'?gamePaths:year==='none'?[]:gamePaths.filter(r=>year<=1986?r.id==='original':year<=1992?r.id==='grandprix':r.id==='revised');}
@@ -32,7 +36,7 @@
 
   let svg=$state(null),viewport=$state(null),fileInput=$state(null),listSearch=$state(null);
   let width=$state(900),height=$state(650),cam=$state({x:-25,z:-170,scale:1.05});
-  let showCrossings=$state(true);
+  let showCrossings=$state(true),showRescanRoads=$state(true),showScannedRoofs=$state(false);
   let earlier=$state(true),prefer1988=$state(false),showGrid=$state(false),showBlocks=$state(true),showStreets=$state(true),showBuildings=$state(true),showGame=$state(false),showLabels=$state(true),routeYear=$state('none');
   const currentRoutes=$derived(routePaths.filter(p=>visibleRouteGroups(routeYear).some(r=>r.id===p.id)));
   const currentGame=$derived(gameForYear(routeYear));
@@ -59,11 +63,12 @@
   const cells=$derived(gridCells(bounds));
   const rows=$derived(mergeCatalogue(catalogue,drafts));
   const crossingReview=$derived(streetReview(rows,visibleStreets));
+  const modernCrossings=$derived(streetReview(rows,RESEARCHED_ROADS));
   const chosen=$derived(rows.find(r=>r.id===selectedId)??null);
   const visibleRows=$derived(rows.filter(r=>earlier||pointInPhoto(...centroid(r.pts))));
   const list=$derived(rows.filter(r=>{
-    const text=(r.name+' '+r.id+' '+r.grid+' '+(r.sourceKey??'')+' '+(r.blockId??'')+' '+(r.blockName??'')+' '+(r.nearStreet??'')+' '+(r.address??'')).toLowerCase();
-    return (!query||text.includes(query.trim().toLowerCase()))&&(scope!=='crossings'||crossingReview.has(r.id))&&(scope!=='drafts'||r.edited)&&(scope!=='cell'||activeCell&&r.grid===activeCell.label)&&(scope!=='block'||activeBlock&&r.blockId===activeBlock.id);
+    const text=(r.name+' '+r.id+' '+r.grid+' '+(r.sourceKey??'')+' '+(r.blockId??'')+' '+(r.blockName??'')+' '+(r.nearStreet??'')+' '+(r.address??'')+' '+(r.research?.name??'')+' '+(r.research?.modern?.addresses??[]).join(' ')).toLowerCase();
+    return (!query||text.includes(query.trim().toLowerCase()))&&(scope!=='crossings'||crossingReview.has(r.id))&&(scope!=='documented'||r.research?.status==='documented')&&(scope!=='candidates'||r.research?.status!=='documented')&&(scope!=='drafts'||r.edited)&&(scope!=='cell'||activeCell&&r.grid===activeCell.label)&&(scope!=='block'||activeBlock&&r.blockId===activeBlock.id);
   }));
   const view=$derived({x:cam.x-width*cam.scale/2,z:cam.z-height*cam.scale/2,w:width*cam.scale,h:height*cam.scale});
   const scaleMeters=$derived([5,10,20,50,100,200,500].reduce((best,n)=>Math.abs(n/cam.scale-85)<Math.abs(best/cam.scale-85)?n:best,5));
@@ -449,7 +454,9 @@
       <div class="map-toolbar">
         <div class="layers">
           <label><input type="checkbox" bind:checked={showBlocks}/> Street blocks</label>
-          <label><input type="checkbox" bind:checked={showStreets}/> Street centre lines</label>
+          <label><input type="checkbox" bind:checked={showStreets}/> Historic street traces</label>
+          <label><input type="checkbox" bind:checked={showRescanRoads}/> LINZ street map</label>
+          <label><input type="checkbox" bind:checked={showScannedRoofs}/> Matched roofs</label>
           <label><input type="checkbox" bind:checked={showCrossings}/> Crossing flags</label>
           <label><input type="checkbox" bind:checked={showGrid}/> 50 m grid</label>
           <label><input type="checkbox" bind:checked={showBuildings}/> Buildings</label>
@@ -467,6 +474,7 @@
       </div>
       <div class="reference-toolbar">
         <button class:active-reference={modernOpen} onclick={()=>modernOpen=!modernOpen}>Modern reference {modernOpen?'−':'+'}</button>
+        <span class="ref-state">{documentedCount} documented sites · {correctedCount} fitted · {candidateCount} spatial candidates</span>
         {#if loadingRefs}<span class="ref-state">Loading LINZ…</span>{:else if referenceStatus}<span class="ref-state">{referenceStatus}</span>{/if}
         {#if modernOpen}
           <div class="reference-controls">
@@ -496,6 +504,20 @@
           <label><input type="checkbox" bind:checked={showGame}/> Compare game lines</label>
         </div>
         <div class="route-keys">
+          {#if showRescanRoads}
+            <g pointer-events="none">
+              {#each RESEARCHED_ROADS as r (r.id)}
+                <polyline points={ptsString(r.pts)} fill="none" stroke="#7bedaa" stroke-opacity=".8" stroke-width="1.25" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>
+              {/each}
+            </g>
+          {/if}
+          {#if showScannedRoofs}
+            <g pointer-events="none">
+              {#each filteredMapRows.filter(r=>r.research?.modern) as r (r.id)}
+                <polygon points={ptsString(r.research.modern.pts)} fill="#b69aff" fill-opacity=".08" stroke="#d3adff" stroke-width="1.6" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>
+              {/each}
+            </g>
+          {/if}
           {#each currentRoutes as r (r.id)}
             <span class="route-key"><i style:background={r.color}></i>{r.label} <small>{(routeLength(r.points)/1000).toFixed(2)} km est.</small></span>
           {/each}
@@ -653,14 +675,14 @@
         </div>
         <div class="map-footer"><div class="scale"><i style:width={scaleMeters/cam.scale+'px'}></i>{scaleMeters} m</div><span>{hoverBlock?.id??activeBlock?.id??''} {hoverStreet?.name??hoverRef?.label??currentGrid?.label??'—'} {hover?' · X '+round(hover[0],1)+' · Z '+round(hover[1],1):''}</span><span>{prefer1988?'1988 priority · 1993 elsewhere':earlier?'1993 + 1988 companion':'Original 1993 aerial'}</span></div>
       </div>
-      <div class="legend"><span><i class="block-key"></i> Approx. street blocks, not legal boundaries</span><span><i class="teal"></i> Existing footprints</span><span><i class="orange"></i> Your drafts</span>{#if showCrossings}<span><i class="crossing-key"></i> Centreline crossing (review)</span>{/if}<span>Amber dashed: 1988 reference</span>{#if showLinz||showAddresses}<span class="linz-credit"><i class="linz-key"></i><a href="https://data.linz.govt.nz/" target="_blank" rel="noreferrer">LINZ · modern reference (CC BY 4.0)</a></span>{/if}{#if routeYear!=='none'}<span>Coloured: historical route drafts</span>{/if}</div>
+      <div class="legend"><span><i class="block-key"></i> Approx. street blocks, not legal boundaries</span><span><i class="teal"></i> Existing footprints</span><span><i class="orange"></i> Your drafts</span>{#if showCrossings}<span><i class="crossing-key"></i> Centreline crossing (review)</span>{/if}<span>Amber dashed: 1988 reference</span>{#if showRescanRoads}<span style="color:#7bedaa">Green dotted: modern LINZ streets</span>{/if}{#if showScannedRoofs}<span style="color:#d3adff">Purple: matched modern roofs</span>{/if}{#if showLinz||showAddresses}<span class="linz-credit"><i class="linz-key"></i><a href="https://data.linz.govt.nz/" target="_blank" rel="noreferrer">LINZ · modern reference (CC BY 4.0)</a></span>{/if}{#if routeYear!=='none'}<span>Coloured: historical route drafts</span>{/if}</div>
     </section>
 
     <aside aria-label="Building survey details">
       <div class="sidebar-header">
         <h2>Buildings</h2><span>{catalogue.length} existing · {drafts.length} drafts</span>
       </div>
-      <div class="review-banner"><b>{crossingReview.size} possible street crossings</b><p>Check both the street trace and footprint against the aerial or modern Mapbox reference before changing placement.</p><button class:active={scope==='crossings'} onclick={()=>{scope=scope==='crossings'?'all':'crossings';query='';showCrossings=true;showStreets=true;showBuildings=true;}}> {scope==='crossings'?'Show all buildings':'Review crossings'}</button></div>
+      <div class="review-banner"><b>{crossingReview.size} historical-trace flags · {modernCrossings.size} modern-road flags</b><p>Both are references, not proof of a misplaced building. The eastern 1988 image is offset. Modern roads may have changed since the race era.</p><button class:active={scope==='crossings'} onclick={()=>{scope=scope==='crossings'?'all':'crossings';query='';showCrossings=true;showStreets=true;showBuildings=true;}}> {scope==='crossings'?'Show all buildings':'Review crossings'}</button></div>
       <div class="tools"><button class="primary" onclick={()=>startNew('draw')}>+ Trace building</button><button onclick={()=>startNew('pin')}>+ Mark pin</button></div>
       {#if activeReference||activeAddress}
         <section class="detail modern-detail">
@@ -705,7 +727,7 @@
       {:else if chosen}
         <section class="detail">
           <div class="detail-top"><span class="ref">{chosen.blockId??chosen.grid} · {chosen.id}</span><span class="tag" class:draft={chosen.edited}>{chosen.edited?'Draft':chosen.hasDetailedModel?'Detailed model':'Existing trace'}</span></div>
-          <h3>{chosen.name}</h3>
+          <h3>{chosen.research?.name||chosen.name}</h3>
           {#if chosen.source==='linz-modern'}<p class="note">Geometry source: modern LINZ roof reference, not historic survey.</p>{/if}
           {#if chosen.address}<p class="note">{chosen.address} · {chosen.addressSource==='historical-verified'?'historical address':chosen.addressSource==='modern-linz'?'modern LINZ address':'unverified address'}</p>{/if}
           {#if chosen.blockName||chosen.nearStreet}<p class="note">{chosen.blockName??''}{chosen.blockName&&chosen.nearStreet?' · ':''}{chosen.nearStreet?'Near '+chosen.nearStreet:''}</p>{/if}
@@ -714,6 +736,21 @@
           {#if outlineMetrics}<div class="coords"><span>Length × width <b>{round(outlineMetrics.length,1)} × {round(outlineMetrics.width,1)} m</b></span><span>Axis angle <b>{round(outlineMetrics.rotation,1)}°</b></span><span>Longitude <b>{round(coordinates[0],6)}</b></span><span>Latitude <b>{round(coordinates[1],6)}</b></span></div>{/if}
           {#if nearbyAddresses.length}<div class="nearby"><small>Nearby modern addresses</small>{#each nearbyAddresses as a (a.id)}<button onclick={()=>useAddress(a)}>{a.label} <small>{a.inside?'inside outline':Math.round(a.distance)+' m'}</small></button>{/each}</div>{/if}
           {@render alignmentDetails()}
+          {#if chosen.research}
+            <div class="geometry-card">
+              <b>{chosen.research.status==='documented'?'Documented heritage site':chosen.research.status==='candidate'?'Modern spatial candidate':'No reliable modern roof match'}</b>
+              {#if chosen.research.name}<span>{chosen.research.name} · {chosen.research.address}</span>{/if}
+              <span class="note">{chosen.research.year?'Documented construction / opening: '+chosen.research.year:'Construction date not established in this rescan.'}</span>
+              {#if chosen.research.modern}
+                <div class="coords"><span>LINZ roof ID <b>{chosen.research.modern.id}</b></span><span>Reference axis <b>{chosen.research.modern.angle}°</b></span><span>Roof dimensions <b>{chosen.research.modern.length} × {chosen.research.modern.width} m</b></span><span>Original trace shift <b>{chosen.research.modern.shift} m</b></span></div>
+                {#if chosen.research.modern.addresses.length}<p class="note">Current address points: {chosen.research.modern.addresses.join(' · ')}</p>{/if}
+                <button onclick={()=>{showScannedRoofs=true;fit(footprintBounds([...chosen.pts,...chosen.research.modern.pts]),55);}}>Compare matched roof</button>
+              {/if}
+              <p class="note">{chosen.research.apply?'Applied to live scenery as approximate period massing. ': 'Reference only; original game footprint retained. '}{chosen.research.note}</p>
+              {#if chosen.research.source}<a class="source-link" href={chosen.research.source} target="_blank" rel="noreferrer">Historical source ↗</a>{/if}
+              {#if chosen.research.status!=='documented'&&chosen.research.nearbyHeritage.length}<p class="note">Nearby heritage leads (not identifications): {chosen.research.nearbyHeritage.map(h=>h.name+' · '+h.address).join('; ')}</p>{/if}
+            </div>
+          {/if}
           {#if chosen.notes}<p class="note">{chosen.notes}</p>{/if}
           {#if chosen.lean>0}<p class="note">Existing trace includes estimated roof lean correction of {chosen.lean} m.</p>{/if}
           <div class="tools"><button class="primary" onclick={()=>{edit(chosen);fit(footprintBounds(chosen.pts),38);}}>Edit footprint</button><button onclick={()=>edit(chosen,true)}>Redraw</button></div>
@@ -737,16 +774,17 @@
         <div class="search"><input bind:this={listSearch} bind:value={query} oninput={()=>{scope='all';}} placeholder="Find building, street or address" aria-label="Find building, street or address" onkeydown={e=>{if(e.key==='Enter')findReference();}}/><button onclick={findReference} disabled={!query.trim()}>Find</button></div>
         {#if addressResults.length}<div class="nearby"><small>Modern address matches</small>{#each addressResults as a (a.id)}<button onclick={()=>{activeAddress=a;activeReference=null;showAddresses=true;viewAt(...a.point,.3);}}>{a.label}</button>{/each}</div>{/if}
         <div class="filters"><button class:active={scope==='all'} onclick={()=>scope='all'}>All</button><button class:active={scope==='block'} onclick={()=>scope='block'} disabled={!activeBlock}>{activeBlock?.id??'Block'}</button><button class:active={scope==='cell'} onclick={()=>scope='cell'} disabled={!activeCell}>{activeCell?.label??'Grid'}</button><button class:active={scope==='drafts'} onclick={()=>scope='drafts'}>My drafts ({drafts.length})</button><button class:active={scope==='crossings'} onclick={()=>{scope='crossings';showCrossings=true;}}>Crossings ({crossingReview.size})</button></div>
+        <div class="filters"><button class:active={scope==='documented'} onclick={()=>scope='documented'}>Documented ({documentedCount})</button><button class:active={scope==='candidates'} onclick={()=>scope='candidates'}>Needs identity review</button></div>
         <div class="result-count">{list.length} building{list.length===1?'':'s'}</div>
         <div class="building-list">
           {#each list as r (r.id)}
             <button class:selected={selectedId===r.id} class="building-item" onclick={()=>select(r)}>
-              <span class="item-ref">{r.blockId??r.grid}<small>{r.id}</small></span><span class="item-name">{r.name}<small>{r.address||r.nearStreet||r.blockName||r.grid} · {r.height?r.height+' m':'Height unknown'}{r.edited?' · Draft':''}{crossingReview.has(r.id)?' · Street review':''}</small></span><span class="chev">›</span>
+              <span class="item-ref">{r.blockId??r.grid}<small>{r.id}</small></span><span class="item-name">{r.research?.name||r.name}<small>{r.address||r.research?.modern?.addresses?.[0]||r.nearStreet||r.blockName||r.grid} · {r.height?r.height+' m':'Height unknown'}{r.edited?' · Draft':''}{r.research?.apply?' · Fitted':r.research?.status==='candidate'?' · Candidate':''}{crossingReview.has(r.id)?' · Street review':''}</small></span><span class="chev">›</span>
             </button>
           {:else}<p class="note">No buildings in this view. Trace or pin a building to add it.</p>{/each}
         </div>
       </section>
-      <details class="research street-research"><summary>Street names &amp; historical sources</summary><p>Road names and block positions are reference traces, not a land survey. 1988 areas are explicitly marked. The historical council plans may help establish the true building/property boundaries in later passes.</p><div class="source-links">{#each STREET_SOURCES as ref}<a href={ref.url} target="_blank" rel="noreferrer">{ref.name} ↗</a>{/each}</div></details>
+      <details class="research street-research"><summary>Street names &amp; historical sources</summary><p>Rescan: {LANDMARK_RESEARCH.meta.buildings.toLocaleString()} modern LINZ roof records, {LANDMARK_RESEARCH.meta.addresses.toLocaleString()} deduplicated address points, {LANDMARK_RESEARCH.meta.roads} road features and {LANDMARK_RESEARCH.meta.heritage} WCC heritage records. Road names and block positions are reference traces, not a land survey. 1988 areas are explicitly marked. The historical council plans may help establish the true building/property boundaries in later passes.</p><div class="source-links">{#each STREET_SOURCES as ref}<a href={ref.url} target="_blank" rel="noreferrer">{ref.name} ↗</a>{/each}</div></details>
       <footer>Drafts stay on this device. Export JSON and send it in chat to have the buildings built. Aerial alignment is approximate; roof outlines may lean. The 1988 extension is an earlier reference, not proof of the 1993 layout.</footer>
     </aside>
   </main>

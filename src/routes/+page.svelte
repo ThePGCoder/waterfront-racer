@@ -441,7 +441,7 @@
           <div class="ctl">
             <h3>RACE SETTINGS</h3>
             <div class="toggles">
-              {#each [['damage', 'Damage', 'Panels crumple, smoke and fire; a damaged car loses power'], ['collisions', 'Collisions', 'Off: you pass through the other cars'], ['mirror', 'Rear-view mirror', 'Strip at the top of the screen'], ['skids', 'Tyre marks', 'Rubber left on the road when you slide'], ['shading', 'Shading', 'Soft contact shadows (turn off on slow devices)'], ['streetGuide', 'Street reference guide', 'Show the surveyed centreline overlay in the 3D scene (G toggles it during a race)'], ['revs', 'Rev counter', 'Dial with gear and red line (off: a slim bar)'], ['dmgMeter', 'Damage meter', 'How hurt the car is, and the power it costs'], ['fps', 'Show frame rate', 'Frames per second, under the speedo']] as [k, label, note]}
+              {#each [['damage', 'Damage', 'Panels crumple, smoke and fire; a damaged car loses power'], ['collisions', 'Collisions', 'Off: you pass through the other cars'], ['mirror', 'Rear-view mirror', 'Strip at the top of the screen'], ['skids', 'Tyre marks', 'Rubber left on the road when you slide'], ['shading', 'Shading', 'Soft contact shadows (turn off on slow devices)'], ['streetGuide', 'Street reference guide', 'Show historical street traces (cyan/amber) and western modern LINZ centre lines (green); G toggles both during a race'], ['revs', 'Rev counter', 'Dial with gear and red line (off: a slim bar)'], ['dmgMeter', 'Damage meter', 'How hurt the car is, and the power it costs'], ['fps', 'Show frame rate', 'Frames per second, under the speedo']] as [k, label, note]}
                 <label class="tog">
                   <input type="checkbox" bind:checked={settings[k]} />
                   <span class="sw" aria-hidden="true"></span>
@@ -824,7 +824,7 @@
               <dt><kbd>O</kbd></dt><dd>Shading on/off</dd>
               <dt><kbd>P</kbd></dt><dd>Pause</dd>
               <dt><kbd>H</kbd></dt><dd>Switch Mapbox satellite / Retrolens aerial</dd>
-              <dt><kbd>G</kbd></dt><dd>Toggle the reference street guide</dd>
+              <dt><kbd>G</kbd></dt><dd>Toggle historic and modern LINZ street references</dd>
               <dt><kbd>F</kbd></dt><dd>Free camera (race pauses)</dd>
               <dt><kbd>Enter</kbd></dt><dd>Race again after the flag</dd>
               <dt><kbd>Esc</kbd></dt><dd>Back to the menu</dd>
