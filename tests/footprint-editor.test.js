@@ -55,3 +55,16 @@ test('LINZ fetch pagination and service error handling',async()=>{
   assert.equal(calls,2);assert.equal(result.records.length,1);assert.equal(result.partial,false);
   await assert.rejects(loadLinz('addresses',bounds,{fetcher:async()=>({ok:false,status:503})}),/HTTP 503/);
 });
+
+
+test('static street fallback uses the same calibrated camera and caps image size',async()=>{
+  const {staticStreetMapUrl,referenceCamera}=await import('../src/lib/game/surveyReference.js');
+  const cam={x:-100,z:-400,scale:.7};
+  const url=new URL(staticStreetMapUrl(cam,1600,800,'pk.test'));
+  assert.match(url.pathname,/1280x640$/);
+  const args=url.pathname.split('/').at(-2).split(',').map(Number);
+  const c=referenceCamera(cam);
+  assert.ok(Math.abs(args[0]-c.center[0])<1e-6&&Math.abs(args[1]-c.center[1])<1e-6);
+  assert.ok(Math.abs(args[2]-c.zoom-Math.log2(.8))<.006);
+  assert.equal(url.searchParams.get('access_token'),'pk.test');
+});

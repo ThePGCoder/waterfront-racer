@@ -513,7 +513,7 @@
         {/if}
       </div>
       <div class="map-viewport" bind:this={viewport} class:drawing={mode==='draw'||mode==='pin'}>
-        {#if mapboxOn}{#key mapboxConnection}<SurveyMapbox token={mapboxToken} {cam} {width} {height} onReady={()=>{mapboxReady=true;mapboxError='';}} onError={message=>{mapboxError=message;if(!mapboxReady)mapboxReady=false;}}/>{/key}{/if}
+        {#if mapboxOn}{#key mapboxConnection}<SurveyMapbox token={mapboxToken} {cam} {width} {height} onReady={()=>{mapboxReady=true;mapboxError='';}} onPending={()=>{mapboxReady=false;mapboxError='';}} onError={message=>{mapboxError=message;mapboxReady=false;}}/>{/key}{/if}
         <svg bind:this={svg} viewBox={viewBox} role="img" aria-label="1993 aerial, north up. Drag to pan; click to select or trace."
           onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={cancelGesture} onpointerleave={()=>hover=null}>
           <defs>

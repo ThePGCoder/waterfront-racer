@@ -19,6 +19,17 @@ export function referenceCamera(cam){
   const metresPerTile=2*Math.PI*6378137*Math.cos(center[1]*Math.PI/180);
   return {center,zoom:Math.log2(metresPerTile/(512*cam.scale)),bearing:GEO.rot*180/Math.PI,pitch:0};
 }
+// Static Mapbox Streets fallback for browsers without WebGL. Preserve the
+// same centre, bearing and metres/CSS pixel as the interactive reference.
+export function staticStreetMapUrl(cam,width,height,token){
+  const c=referenceCamera(cam),factor=Math.min(1,1280/Math.max(width,height));
+  const w=Math.max(1,Math.round(width*factor)),h=Math.max(1,Math.round(height*factor));
+  const zoom=Math.max(0,Math.min(22,c.zoom+Math.log2(factor)));
+  const bearing=(c.bearing+360)%360;
+  return 'https://api.mapbox.com/styles/v1/mapbox/streets-v12/static/'+
+    c.center.map(v=>v.toFixed(7)).join(',')+','+zoom.toFixed(2)+','+bearing.toFixed(2)+',0/'+w+'x'+h+
+    '?access_token='+encodeURIComponent(token);
+}
 const ROOT='https://services.arcgis.com/xdsHIIxuCWByZiCB/ArcGIS/rest/services/';
 export const LINZ_SERVICES={
   buildings:{url:ROOT+'LINZ_NZ_Building_Outlines/FeatureServer/0/query',fields:'OBJECTID,building_id,name,capture_source_from,capture_source_to'},

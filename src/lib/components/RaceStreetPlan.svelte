@@ -52,7 +52,7 @@
   </div>
   <div class="viewport" bind:clientWidth={width} bind:clientHeight={height}>
     {#if base==='mapbox'&&token.startsWith('pk.')}
-      <SurveyMapbox {token} {cam} {width} {height} onReady={()=>{mapboxReady=true;mapboxError='';}} onError={message=>{mapboxError=message;}}/>
+      <SurveyMapbox {token} {cam} {width} {height} onReady={()=>{mapboxReady=true;mapboxError='';}} onPending={()=>{mapboxReady=false;mapboxError='';}} onError={message=>{mapboxReady=false;mapboxError=message;}}/>
     {/if}
     <svg viewBox={view} role="img" aria-label="Historical streets, selected year's building outlines and playable circuit">
       <defs><clipPath id="race-earlier-aerial"><polygon points={string(PHOTO_1988.coverage)}/></clipPath></defs>
