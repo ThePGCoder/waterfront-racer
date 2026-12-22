@@ -3,6 +3,7 @@
 // allowed outside the reconstructed streets and landmark area.
 import * as THREE from 'three';
 import { STREETS } from './geodata.js';
+import { SURVEY_STREETS } from './streetSurvey.js';
 import { activeBuildings, LANDMARK_KINDS } from './waterfrontLandmarks.js';
 import { onLand, TRACK_WIDTH } from './track.js';
 
@@ -168,6 +169,31 @@ export function buildReconstructedStreets(scene,track,groundY,grain){
     add(ribbonGeometry(points,-.065,.065,(x,z)=>groundY(x,z)+.008,(ps,d)=>clear(ps)&&Math.floor(d/4)%3===0),line);
   }
   return group;
+}
+
+// A non-physical survey layer. Unlike pavement, this never hides the
+// historic air photo or claims to represent measured road widths.
+export function buildStreetGuide(scene,groundY){
+  const group=new THREE.Group();group.name='Historical street reference (approximate)';
+  const solid=new THREE.MeshBasicMaterial({color:'#6aebff',side:THREE.DoubleSide,transparent:true,opacity:.92,depthWrite:false,fog:false,toneMapped:false});
+  const uncertain=new THREE.MeshBasicMaterial({color:'#ffc16b',side:THREE.DoubleSide,transparent:true,opacity:.94,depthWrite:false,fog:false,toneMapped:false});
+  const band=new THREE.MeshBasicMaterial({color:'#57cee8',side:THREE.DoubleSide,transparent:true,opacity:.19,depthWrite:false,fog:false,toneMapped:false});
+  const land=ps=>ps.every(p=>onLand(...p));
+  const y=(x,z)=>groundY(x,z)+.16;
+  const add=(geo,mat,order)=>{
+    if(!geo.attributes.position.count){geo.dispose();return;}
+    const m=new THREE.Mesh(geo,mat);m.renderOrder=order;group.add(m);
+  };
+  for(const s of SURVEY_STREETS){
+    const approx=s.approx||s.year===1988;
+    // Broad reference band is purely a visual aid, not a road boundary.
+    add(ribbonGeometry(s.pts,-4,4,y,land),band,4);
+    add(ribbonGeometry(s.pts,-.65,.65,(x,z)=>y(x,z)+.025,(ps,d)=>land(ps)&&(!approx||Math.floor(d/7)%2===0)),approx?uncertain:solid,5);
+  }
+  if(!group.children.some(m=>m.material===uncertain))uncertain.dispose();
+  if(!group.children.some(m=>m.material===solid))solid.dispose();
+  if(!group.children.some(m=>m.material===band))band.dispose();
+  group.visible=false;scene.add(group);return group;
 }
 
 export function buildParkPaths(ring,height,grain){

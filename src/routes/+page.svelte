@@ -3,6 +3,7 @@
   import { onMount, onDestroy } from 'svelte';
   import * as THREE from 'three';
   import { Game } from '$lib/game/Game.js';
+  import RaceStreetPlan from '$lib/components/RaceStreetPlan.svelte';
   import { MODELS, LIVERIES } from '$lib/game/car.js';
   import { loadCarModels, makeCar } from '$lib/game/carmodels.js';
   import { loadTerrain } from '$lib/game/terrain.js';
@@ -21,8 +22,8 @@
   let outline = [];
 
   // ---------------- menu pages, race settings (kept on this device) ----------------
-  let page = $state('race'); // race | controls | leaderboard | credits
-  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, groundMode: 'historic', groundRevision: 2, touch: 'auto', steering: 'tilt', sensitivity: 50, quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
+  let page = $state('race'); // race | setup | controls | leaderboard | credits
+  const DEFAULTS = { laps: 3, damage: true, collisions: true, mirror: true, skids: true, shading: true, groundMode: 'historic', streetGuide: false, groundRevision: 2, touch: 'auto', steering: 'tilt', sensitivity: 50, quality: 'auto', conditions: 'random', fps: false, revs: true, dmgMeter: true };
   let settings = $state({ ...DEFAULTS });
   try {
     const saved = JSON.parse(localStorage.getItem('w500-settings') ?? '{}');
@@ -368,6 +369,7 @@
   let saving = $state(false);
   const tyreCol = (t) => (t > 0.7 ? '#3fb950' : t > 0.45 ? '#f2c744' : '#e5484d');
   async function startRace() {
+    if (loading) return;
     loading = 'Loading cars…';
     await carsPromise;
     loading = 'Building the circuit…';
@@ -381,7 +383,7 @@
     game = new Game(canvas, (h) => {
       hud = h;
       drawMap(h.map);
-    }, { year, model, terrain, layout: layoutKey, laps: settings.laps, conditions: settings.conditions, quality, damage: settings.damage, collisions: settings.collisions, mirror: settings.mirror, skids: settings.skids, groundMode: settings.groundMode });
+    }, { year, model, terrain, layout: layoutKey, laps: settings.laps, conditions: settings.conditions, quality, damage: settings.damage, collisions: settings.collisions, mirror: settings.mirror, skids: settings.skids, groundMode: settings.groundMode, streetGuide: settings.streetGuide });
     game.useAO = settings.shading && quality !== 'low';
     loading = 'Warming up…';
     await game.ready;
@@ -434,6 +436,53 @@
 
   const layout = $derived(LAYOUTS[layoutForYear(year)]);
 </script>
+
+{#snippet raceOptions()}
+          <div class="ctl">
+            <h3>RACE SETTINGS</h3>
+            <div class="toggles">
+              {#each [['damage', 'Damage', 'Panels crumple, smoke and fire; a damaged car loses power'], ['collisions', 'Collisions', 'Off: you pass through the other cars'], ['mirror', 'Rear-view mirror', 'Strip at the top of the screen'], ['skids', 'Tyre marks', 'Rubber left on the road when you slide'], ['shading', 'Shading', 'Soft contact shadows (turn off on slow devices)'], ['streetGuide', 'Street reference guide', 'Show the surveyed centreline overlay in the 3D scene (G toggles it during a race)'], ['revs', 'Rev counter', 'Dial with gear and red line (off: a slim bar)'], ['dmgMeter', 'Damage meter', 'How hurt the car is, and the power it costs'], ['fps', 'Show frame rate', 'Frames per second, under the speedo']] as [k, label, note]}
+                <label class="tog">
+                  <input type="checkbox" bind:checked={settings[k]} />
+                  <span class="sw" aria-hidden="true"></span>
+                  <span><b>{label}</b><small>{note}</small></span>
+                </label>
+              {/each}
+            </div>
+            <h3>GRAPHICS QUALITY</h3>
+            <div class="years">
+              {#each [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] as [v, label]}
+                <button class:sel={settings.quality === v} onclick={() => (settings.quality = v)}>{label}</button>
+              {/each}
+            </div>
+            <p class="note">Low: lower resolution, smaller shadows, no shading. Auto picks Medium on phones and tablets.</p>
+            <h3>GROUND SCENERY</h3>
+            <div class="years">
+              <button class:sel={settings.groundMode==='historic'} onclick={() => (settings.groundMode='historic')}>Retrolens</button>
+              <button class:sel={settings.groundMode==='mapbox'} onclick={() => (settings.groundMode='mapbox')}>Mapbox satellite</button>
+              <button class:sel={settings.groundMode==='reconstructed'} onclick={() => (settings.groundMode='reconstructed')}>Reconstructed 3D</button>
+            </div>
+            <p class="note">Retrolens uses the 1993 aerial and 1988 Chaffers extension. Mapbox shows modern satellite imagery across the circuit. Reconstructed 3D uses period pavement. Buildings remain in all modes. Press H to switch between Retrolens and Mapbox.</p>
+            <h3>TOUCH CONTROLS</h3>
+            <div class="years">
+              {#each [['auto', 'Auto'], ['on', 'Always'], ['off', 'Never']] as [v, label]}
+                <button class:sel={settings.touch === v} onclick={() => (settings.touch = v)}>{label}</button>
+              {/each}
+            </div>
+            <h3>MOBILE STEERING</h3>
+            <div class="years">
+              {#each [['tilt', 'Tilt phone'], ['buttons', 'Buttons'], ['wheel', 'Wheel']] as [v, label]}
+                <button class:sel={settings.steering === v} onclick={() => { stopSteering(); settings.steering = v; }}>{label}</button>
+              {/each}
+            </div>
+            {#if settings.steering==='tilt'}<p class="note">Tap enable during a race while holding the phone comfortably to calibrate.</p><label class="note">Tilt range: {settings.sensitivity}° <input type="range" min="25" max="75" step="5" bind:value={settings.sensitivity}/></label>{/if}
+            {#if page==='controls'}
+              <h3>RACE LENGTH</h3>
+              <div class="years">{#each LAP_OPTIONS as n}<button class:sel={settings.laps===n} onclick={()=>settings.laps=n}>{n}</button>{/each}</div>
+            {/if}
+            <button class="link reset" onclick={() => Object.assign(settings, DEFAULTS)}>Reset to defaults</button>
+          </div>
+{/snippet}
 
 <canvas bind:this={canvas} class="view"></canvas>
 
@@ -556,7 +605,8 @@
       <p class="dim">You can still drag and zoom to look around.</p>
       <button class="go small" onclick={() => game?.togglePause(false)}>Resume</button>
       <button class="ghost" onclick={() => (game?.resetRace(), game?.togglePause(false))}>Restart race</button>
-      <button class="ghost" onclick={backToMenu}>Back to menu</button>
+      <button class="ghost" onclick={() => game?.toggleStreetGuide()}>Street guide: {hud.streetGuide ? 'On' : 'Off'}</button>
+      <button class="ghost" onclick={backToMenu}>Back to setup</button>
     </div>
   {/if}
   {#if showTouch && hud.state !== 'finished' && hud.state !== 'retired'}
@@ -635,10 +685,10 @@
           <img class="wordmark" src="/menu/logo.png" alt="" width="382" height="84" />
         </button>
         <div class="navlinks">
-          {#each [['race', 'Race'], ['controls', 'Controls'], ['leaderboard', 'Leaderboard'], ['credits', 'Credits']] as [id, label]}
+          {#each [['race', 'Race'], ['setup', 'Race setup'], ['controls', 'Controls'], ['leaderboard', 'Leaderboard'], ['credits', 'Credits']] as [id, label]}
             <button class:on={page === id} onclick={() => openPage(id)}>{label}</button>
           {/each}
-          <a class="survey-link" href="/survey">1993 map</a>
+          <a class="survey-link" href="/survey?review=1">1993 map</a>
         </div>
       </nav>
       {#if page === 'race'}
@@ -676,31 +726,6 @@
               {/each}
             </div>
           </section>
-          <section>
-            <h3>MOBILE STEERING</h3>
-            <div class="years">
-              {#each [['tilt', 'Tilt phone'], ['buttons', 'Buttons'], ['wheel', 'Wheel']] as [v, label]}
-                <button class:sel={settings.steering === v} onclick={() => { stopSteering(); settings.steering = v; }}>{label}</button>
-              {/each}
-            </div>
-            <p class="note">Tilt your phone left or right to steer. Tap enable during a race, holding the phone comfortably to calibrate.</p>
-            <label> Tilt range: {settings.sensitivity}° <input type="range" min="25" max="75" step="5" bind:value={settings.sensitivity} /></label>
-            <h3>RACE LENGTH</h3>
-            <div class="years">
-              {#each LAP_OPTIONS as n}
-                <button class:sel={settings.laps === n} onclick={() => (settings.laps = n)}>{n} {n === 1 ? 'lap' : 'laps'}</button>
-              {/each}
-            </div>
-          </section>
-          <section>
-            <h3>RACE DAY</h3>
-            <div class="years">
-              <button class:sel={settings.conditions === 'random'} onclick={() => (settings.conditions = 'random')}>Random</button>
-              {#each Object.entries(CONDITIONS) as [k, c]}
-                <button class:sel={settings.conditions === k} onclick={() => (settings.conditions = k)}>{c.label}</button>
-              {/each}
-            </div>
-          </section>
         </div>
         <figure class="trackmap">
           <svg viewBox="0 0 300 400" role="img" aria-label="Map of the {LAYOUTS[layoutKey].name}">
@@ -728,10 +753,10 @@
         </div>
       </section>
 
-      <button class="go" onclick={startRace}>{carsLoaded ? 'RACE →' : 'LOADING CARS…'}</button>
+      <button class="go" onclick={() => (page = 'setup')}>RACE SETUP →</button>
       <p class="quick">
         {settings.laps} {settings.laps === 1 ? 'lap' : 'laps'} · damage {settings.damage ? 'on' : 'off'} · collisions {settings.collisions ? 'on' : 'off'} ·
-        <button class="link" onclick={() => (page = 'controls')}>change in Controls</button>
+        <button class="link" onclick={() => (page = 'setup')}>change in Race setup</button>
       </p>
 
       <section class="soon">
@@ -755,6 +780,31 @@
           </div>
         </div>
       </section>
+    {:else if page === 'setup'}
+      <section class="panel setup-panel">
+        <div class="setup-heading">
+          <div><h2>Race setup</h2><p class="dim">{year} · {LAYOUTS[layoutKey].name} · {MODELS[model].name}</p></div>
+          <button class="ghost" onclick={() => (page = 'race')}>← Change car &amp; circuit</button>
+        </div>
+        <div class="setup-laps">
+          <div class="ctl">
+            <h3>RACE LENGTH</h3>
+            <div class="years">{#each LAP_OPTIONS as n}<button class:sel={settings.laps === n} onclick={() => (settings.laps = n)}>{n} {n === 1 ? 'lap' : 'laps'}</button>{/each}</div>
+          </div>
+          <div class="ctl">
+            <h3>RACE DAY</h3>
+            <div class="years"><button class:sel={settings.conditions === 'random'} onclick={() => (settings.conditions = 'random')}>Random</button>{#each Object.entries(CONDITIONS) as [k, c]}<button class:sel={settings.conditions === k} onclick={() => (settings.conditions = k)}>{c.label}</button>{/each}</div>
+          </div>
+        </div>
+        <div class="setup-grid">
+          <div class="setup-options">{@render raceOptions()}</div>
+          <RaceStreetPlan {year} {layoutKey}/>
+        </div>
+        <div class="setup-footer">
+          <div><b>{settings.laps} {settings.laps === 1 ? 'lap' : 'laps'} · {settings.conditions === 'random' ? 'Random weather' : CONDITIONS[settings.conditions]?.label ?? 'Random weather'}</b><small>{settings.groundMode==='mapbox'?'Mapbox satellite':settings.groundMode==='reconstructed'?'Reconstructed 3D':'Retrolens aerial'} · street guide {settings.streetGuide?'on':'off'}</small></div>
+          <button class="go" onclick={startRace} disabled={!!loading}>{carsLoaded ? 'START RACE →' : 'LOAD & START →'}</button>
+        </div>
+      </section>
     {:else if page === 'controls'}
       <section class="panel">
         <h2>Controls</h2>
@@ -774,6 +824,7 @@
               <dt><kbd>O</kbd></dt><dd>Shading on/off</dd>
               <dt><kbd>P</kbd></dt><dd>Pause</dd>
               <dt><kbd>H</kbd></dt><dd>Switch Mapbox satellite / Retrolens aerial</dd>
+              <dt><kbd>G</kbd></dt><dd>Toggle the reference street guide</dd>
               <dt><kbd>F</kbd></dt><dd>Free camera (race pauses)</dd>
               <dt><kbd>Enter</kbd></dt><dd>Race again after the flag</dd>
               <dt><kbd>Esc</kbd></dt><dd>Back to the menu</dd>
@@ -812,45 +863,7 @@
               <dt>RT + LT</dt><dd>Burnout when stopped</dd>
             </dl>
           </div>
-          <div class="ctl">
-            <h3>RACE SETTINGS</h3>
-            <div class="toggles">
-              {#each [['damage', 'Damage', 'Panels crumple, smoke and fire; a damaged car loses power'], ['collisions', 'Collisions', 'Off: you pass through the other cars'], ['mirror', 'Rear-view mirror', 'Strip at the top of the screen'], ['skids', 'Tyre marks', 'Rubber left on the road when you slide'], ['shading', 'Shading', 'Soft contact shadows (turn off on slow devices)'], ['revs', 'Rev counter', 'Dial with gear and red line (off: a slim bar)'], ['dmgMeter', 'Damage meter', 'How hurt the car is, and the power it costs'], ['fps', 'Show frame rate', 'Frames per second, under the speedo']] as [k, label, note]}
-                <label class="tog">
-                  <input type="checkbox" bind:checked={settings[k]} />
-                  <span class="sw" aria-hidden="true"></span>
-                  <span><b>{label}</b><small>{note}</small></span>
-                </label>
-              {/each}
-            </div>
-            <h3>GRAPHICS QUALITY</h3>
-            <div class="years">
-              {#each [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']] as [v, label]}
-                <button class:sel={settings.quality === v} onclick={() => (settings.quality = v)}>{label}</button>
-              {/each}
-            </div>
-            <p class="note">Low: lower resolution, smaller shadows, no shading. Auto picks Medium on phones and tablets.</p>
-            <h3>GROUND SCENERY</h3>
-            <div class="years">
-              <button class:sel={settings.groundMode==='historic'} onclick={() => (settings.groundMode='historic')}>Retrolens</button>
-              <button class:sel={settings.groundMode==='mapbox'} onclick={() => (settings.groundMode='mapbox')}>Mapbox satellite</button>
-              <button class:sel={settings.groundMode==='reconstructed'} onclick={() => (settings.groundMode='reconstructed')}>Reconstructed 3D</button>
-            </div>
-            <p class="note">Retrolens uses the 1993 aerial and 1988 Chaffers extension. Mapbox shows modern satellite imagery across the circuit. Reconstructed 3D uses period pavement. Buildings remain in all modes. Press H to switch between Retrolens and Mapbox.</p>
-            <h3>TOUCH CONTROLS</h3>
-            <div class="years">
-              {#each [['auto', 'Auto'], ['on', 'Always'], ['off', 'Never']] as [v, label]}
-                <button class:sel={settings.touch === v} onclick={() => (settings.touch = v)}>{label}</button>
-              {/each}
-            </div>
-            <h3>RACE LENGTH</h3>
-            <div class="years">
-              {#each LAP_OPTIONS as n}
-                <button class:sel={settings.laps === n} onclick={() => (settings.laps = n)}>{n}</button>
-              {/each}
-            </div>
-            <button class="link reset" onclick={() => Object.assign(settings, DEFAULTS)}>Reset to defaults</button>
-          </div>
+          {@render raceOptions()}
         </div>
       </section>
     {:else if page === 'leaderboard'}
@@ -1201,6 +1214,8 @@
   }
   .navlinks {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 28px;
     font-size: 17px;
   }
@@ -1502,6 +1517,19 @@
     cursor: pointer;
     font: inherit;
   }
+  .setup-panel {display:flex;flex-direction:column;gap:16px;padding-bottom:24px}
+  .setup-heading {display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+  .setup-heading h2 {margin:0}
+  .setup-heading p {margin:5px 0 0}
+  .setup-heading .ghost {font-size:14px;padding:9px 13px}
+  .setup-laps {display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .setup-grid {display:grid;grid-template-columns:minmax(0, .85fr) minmax(0, 1.15fr);gap:16px;align-items:start}
+  .setup-options {min-width:0}
+  .setup-footer {display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;position:sticky;bottom:0;z-index:2;background:#0b1424f5;border:1px solid #ffffff25;border-radius:10px;padding:12px}
+  .setup-footer b,.setup-footer small {display:block}
+  .setup-footer small {font-size:12px;color:#aab9cc;margin-top:4px}
+  .setup-footer .go {padding:12px 24px;font-size:20px}
+  @media(max-width:740px){.setup-grid,.setup-laps{grid-template-columns:1fr}.setup-footer .go{width:100%}}
   /* ---- controls / leaderboard / credits ---- */
   .panel h2 {
     margin: 0 0 14px;

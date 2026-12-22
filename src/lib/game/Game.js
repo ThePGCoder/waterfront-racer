@@ -26,7 +26,7 @@ export class Game {
    * opts: year, model, terrain, plus race settings from the Controls page —
    * layout (circuit key, else the one used that year), laps, damage, collisions, mirror, skids
    */
-  constructor(canvas, onHud, { year = 1990, model = 'm3', terrain = null, layout = null, laps = LAPS, damage = true, collisions = true, mirror = true, skids = true, conditions = 'random', quality = 'high', historicGround = true, groundMode = historicGround?'historic':'reconstructed' } = {}) {
+  constructor(canvas, onHud, { year = 1990, model = 'm3', terrain = null, layout = null, laps = LAPS, damage = true, collisions = true, mirror = true, skids = true, conditions = 'random', quality = 'high', historicGround = true, groundMode = historicGround?'historic':'reconstructed', streetGuide = false } = {}) {
     this.opts = { damage, collisions, mirror, skids, quality };
     this.condKey = pickConditions(conditions);
     this.cond = CONDITIONS[this.condKey];
@@ -39,6 +39,7 @@ export class Game {
     this.camMode = 0;
     this.free = { on: false, pos: new THREE.Vector3(), yaw: 0, pitch: 0, speed: 40 };
     this.groundMode = groundMode;
+    this.streetGuide = !!streetGuide;
     this.muted = false;
     // mouse look: yaw/pitch offsets around the car, zoom distance
     this.look = { yaw: 0, pitch: 0, zoom: 1, dragging: false, idle: 99, lx: 0, ly: 0 };
@@ -79,6 +80,7 @@ export class Game {
     if(!world.setGroundMode(this.groundMode))this.groundMode='historic';
     this.gantryLights = world.gantryLights;
     this.world = world;
+    world.setStreetGuide?.(this.streetGuide);
     this.water = world.water;
     this.sky = world.sky;
     // grey the sky dome to the day's weather
@@ -241,7 +243,8 @@ export class Game {
         }else this.message='MAPBOX SATELLITE UNAVAILABLE';
         this.msgTimer=2.5;
       }
-      if (k === 'f') this.toggleFreeCam();
+      if (k === 'g' && !e.repeat) this.toggleStreetGuide();
+      if (k === 'f' && !e.repeat) this.toggleFreeCam();
       this.audio?.resume();
     };
     this._ku = (e) => this.keys.delete(e.key.toLowerCase());
@@ -361,6 +364,12 @@ export class Game {
       this.audio?.resume();
       this.clock.getDelta(); // don't jump forward by the time spent paused
     }
+    this._emitHud();
+  }
+
+  toggleStreetGuide() {
+    this.streetGuide = !this.streetGuide;
+    this.world.setStreetGuide?.(this.streetGuide);
     this._emitHud();
   }
 
@@ -978,6 +987,7 @@ export class Game {
       pitGuide: (()=>{const B=this.pit,T=this.T,s=pitS(B,T,P.dist),toEntry=(T.length-s)%T.length;if(this.state!=='racing'||(!P.inPit&&(s>=24&&s<B.length||toEntry>170&&s>B.length)))return null;return {inLane:!!P.inPit,side:B.side>0?'RIGHT':'LEFT',distance:Math.round(P.inPit?B.center-s:toEntry),service:this.pitService,done:this._pitDone,passed:s>B.center+5&&s<B.length};})(),
       pitCount: this.pitCount,
       paused: !!this.paused,
+      streetGuide: this.streetGuide,
       notice: this.notice ?? null,
       fps: Math.round(this.fpsInfo?.fps ?? 0),
       layout: this.T.key,

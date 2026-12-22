@@ -6,7 +6,7 @@ import { TRACK_WIDTH as W, SAMPLES, J, C, LANE, onLand, pointInPoly } from './tr
 import { AERIAL, AERIAL_BOUNDS, WATER, AERIAL88, COVER88 } from './geodata.js';
 import { TERRAIN_EXTENT, TERRAIN_FAR } from './terrain.js';
 import { makeBuildingClearance } from './buildingClearance.js';
-import { makeSatelliteMask, makeGroundGrain, prepareGround, cleanGroundMaterial, buildReconstructedStreets } from './groundSurfaces.js';
+import { makeSatelliteMask, makeGroundGrain, prepareGround, cleanGroundMaterial, buildReconstructedStreets, buildStreetGuide } from './groundSurfaces.js';
 import { buildFrankKittsPark } from './frankKittsPark.js';
 import { buildTracedCity } from './citybuild.js';
 import { activeBuildings, makeWharfGate, makeWharfCrane } from './waterfrontLandmarks.js';
@@ -447,6 +447,8 @@ export function buildScenery(scene, T, year = 1996, terrain = null, historicGrou
   }
 
   photo.extras.push(buildReconstructedStreets(scene,T,groundY,grain));
+  const streetGuide=buildStreetGuide(scene,groundY);
+  out.setStreetGuide=on=>{streetGuide.visible=!!on;};
 
   // --- road ----------------------------------------------------------------
   const asphalt = asphaltTex();

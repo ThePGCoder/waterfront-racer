@@ -4,6 +4,7 @@
   import SurveyBuildingPreview from '$lib/components/SurveyBuildingPreview.svelte';
   import {moveOutline,rotateOutline,moveCorner,insertCorner,angleDelta,rotationHandle,footprintMetrics,shortestAxisTurn} from '$lib/game/footprintEditor.js';
   import {loadLinz,parseLinzGeoJSON,toLonLat} from '$lib/game/surveyReference.js';
+  import { streetReview, streetCrossings, nearestStreetAxis } from '$lib/game/streetReview.js';
   import { SURVEY_BLOCKS, SURVEY_STREETS, STREET_SOURCES, blockAt, nearestStreet, locationContext } from '$lib/game/streetSurvey.js';
   import { YEARS, pointInPoly } from '$lib/game/track.js';
   import { ROUTE_GROUPS, ROUTE_SOURCES, ROUTE_REVIEW, routeForYear, visibleRouteGroups, pathForPoints, gameRouteGroups, routeLength } from '$lib/game/routeSurvey.js';
@@ -31,6 +32,7 @@
 
   let svg=$state(null),viewport=$state(null),fileInput=$state(null),listSearch=$state(null);
   let width=$state(900),height=$state(650),cam=$state({x:-25,z:-170,scale:1.05});
+  let showCrossings=$state(true);
   let earlier=$state(true),prefer1988=$state(false),showGrid=$state(false),showBlocks=$state(true),showStreets=$state(true),showBuildings=$state(true),showGame=$state(false),showLabels=$state(true),routeYear=$state('none');
   const currentRoutes=$derived(routePaths.filter(p=>visibleRouteGroups(routeYear).some(r=>r.id===p.id)));
   const currentGame=$derived(gameForYear(routeYear));
@@ -56,11 +58,12 @@
   const bounds=$derived(earlier?EXTENDED_BOUNDS:PHOTO_BOUNDS);
   const cells=$derived(gridCells(bounds));
   const rows=$derived(mergeCatalogue(catalogue,drafts));
+  const crossingReview=$derived(streetReview(rows,visibleStreets));
   const chosen=$derived(rows.find(r=>r.id===selectedId)??null);
   const visibleRows=$derived(rows.filter(r=>earlier||pointInPhoto(...centroid(r.pts))));
   const list=$derived(rows.filter(r=>{
     const text=(r.name+' '+r.id+' '+r.grid+' '+(r.sourceKey??'')+' '+(r.blockId??'')+' '+(r.blockName??'')+' '+(r.nearStreet??'')+' '+(r.address??'')).toLowerCase();
-    return (!query||text.includes(query.trim().toLowerCase()))&&(scope!=='drafts'||r.edited)&&(scope!=='cell'||activeCell&&r.grid===activeCell.label)&&(scope!=='block'||activeBlock&&r.blockId===activeBlock.id);
+    return (!query||text.includes(query.trim().toLowerCase()))&&(scope!=='crossings'||crossingReview.has(r.id))&&(scope!=='drafts'||r.edited)&&(scope!=='cell'||activeCell&&r.grid===activeCell.label)&&(scope!=='block'||activeBlock&&r.blockId===activeBlock.id);
   }));
   const view=$derived({x:cam.x-width*cam.scale/2,z:cam.z-height*cam.scale/2,w:width*cam.scale,h:height*cam.scale});
   const scaleMeters=$derived([5,10,20,50,100,200,500].reduce((best,n)=>Math.abs(n/cam.scale-85)<Math.abs(best/cam.scale-85)?n:best,5));
@@ -80,6 +83,8 @@
   const outlineCenter=$derived(editingOutline.length?centroid(editingOutline):null);
   const outlineRotation=$derived(editingOutline.length>=3?(dragRotatePoint??rotationHandle(editingOutline,outlineCenter,cam.scale)):null);
   const outlineMetrics=$derived(footprintMetrics(editingOutline));
+  const currentCrossings=$derived(streetCrossings(editingOutline,visibleStreets));
+  const currentStreetAxis=$derived(nearestStreetAxis(outlineCenter,visibleStreets));
   const outlineValid=$derived(editingOutline.length<3||validFootprint(editingOutline));
   const visibleRefs=$derived(references.filter(r=>{const b=footprintBounds(r.pts);return b.minX<view.x+view.w&&b.maxX>view.x&&b.minZ<view.z+view.h&&b.maxZ>view.z;}));
   const visibleAddresses=$derived(addressPoints.filter(a=>insideView(a.point)));
@@ -398,6 +403,11 @@
     if(mode==='draw'&&e.key==='Backspace'&&!['INPUT','TEXTAREA'].includes(e.target?.tagName)){e.preventDefault();undoPoint();}
   }
   onMount(()=>{
+    if(new URLSearchParams(window.location.search).get('review')==='1'){
+      showCrossings=true;showBlocks=false;showLabels=false;showStreets=true;
+      routeYear='1993';showGame=true;scope='crossings';modernOpen=true;
+      if(mapboxToken.startsWith('pk.'))setMapbox(true);
+    }
     try {const val=localStorage.getItem(SURVEY_STORAGE);if(val)drafts=importSurvey(val);}
     catch {storageOkay=false;error='A saved survey could not be loaded. You can import a backup.';}
     resizeObserver=new ResizeObserver(entries=>{const {width:w,height:h}=entries[0].contentRect;if(w>0&&h>0){width=w;height=h;if(!ready){ready=true;fit({minX:-265,minZ:-1080,maxX:640,maxZ:435},65);}}});
@@ -406,6 +416,17 @@
     return()=>{refController?.abort();resizeObserver.disconnect();svg?.removeEventListener('wheel',onWheel);window.removeEventListener('keydown',keyboard);};
   });
 </script>
+{#snippet alignmentDetails()}
+  {#if currentStreetAxis&&currentStreetAxis.distance<100&&outlineMetrics}
+    <div class="alignment-detail">
+      <b>Street alignment</b>
+      <small>{currentStreetAxis.name} · local centreline angle {round(currentStreetAxis.angle,1)}° · {round(currentStreetAxis.distance,1)} m from building centre.</small>
+      {#if currentCrossings.length}<span class="crossing-warning">{#each currentCrossings as hit}<span>{hit.name}: {round(hit.metres,1)} m inside outline{hit.approx||hit.year===1988?' (approx.)':''}</span>{/each}</span>{:else}<small>No traced street centreline crosses this outline.</small>{/if}
+      <small>Angles are clockwise from game east. Confirm frontage and historical evidence; don't automatically rotate to match.</small>
+    </div>
+  {/if}
+{/snippet}
+
 
 <svelte:head>
   <title>1993 Building Survey · Wellington Street Races</title>
@@ -428,7 +449,8 @@
       <div class="map-toolbar">
         <div class="layers">
           <label><input type="checkbox" bind:checked={showBlocks}/> Street blocks</label>
-          <label><input type="checkbox" bind:checked={showStreets}/> Street names</label>
+          <label><input type="checkbox" bind:checked={showStreets}/> Street centre lines</label>
+          <label><input type="checkbox" bind:checked={showCrossings}/> Crossing flags</label>
           <label><input type="checkbox" bind:checked={showGrid}/> 50 m grid</label>
           <label><input type="checkbox" bind:checked={showBuildings}/> Buildings</label>
           <label><input type="checkbox" bind:checked={showLabels}/> Building IDs</label>
@@ -534,7 +556,7 @@
           {#if showStreets}
             <g pointer-events="none">
               {#each visibleStreets as s (s.id)}
-                <polyline points={ptsString(s.pts)} fill="none" stroke="#e8eef4" stroke-opacity=".56" stroke-width="1.1" stroke-dasharray={s.approx||s.year===1988?'4 3':undefined} vector-effect="non-scaling-stroke"/>
+                <polyline points={ptsString(s.pts)} fill="none" stroke={s.approx||s.year===1988?'#ffc16b':'#8ce6ff'} stroke-opacity=".94" stroke-width="2" stroke-dasharray={s.approx||s.year===1988?'4 3':undefined} vector-effect="non-scaling-stroke"/>
               {/each}
             </g>
           {/if}
@@ -573,8 +595,9 @@
               {#each filteredMapRows as r (r.id)}
                 {@const c=centroid(r.pts)}
                 {@const selected=r.id===selectedId}
+                {@const crossing=showCrossings&&crossingReview.has(r.id)}
                 {#if r.pts.length===1}<circle cx={c[0]} cy={c[1]} r={cam.scale*(selected?8:5)} fill={selected?'#ffc163':'#f7d18a'} stroke="#14222d" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
-                {:else}<polygon points={ptsString(r.pts)} fill={selected?'#ffc163':r.edited?'#ffc163':'#46d6c8'} fill-opacity={selected&&mode==='form'?.06:selected?.4:r.edited?.27:.12} stroke={selected?'#ffb83f':r.edited?'#ffbe58':'#5ef0db'} stroke-width={selected?2.6:r.edited?1.7:1.1} vector-effect="non-scaling-stroke"/>{/if}
+                {:else}<polygon points={ptsString(r.pts)} fill={selected?'#ffc163':r.edited?'#ffc163':crossing?'#f77870':'#46d6c8'} fill-opacity={selected&&mode==='form'?.06:selected?.4:r.edited?.27:crossing?.42:.12} stroke={selected?'#ffb83f':r.edited?'#ffbe58':crossing?'#ff887e':'#5ef0db'} stroke-width={selected?2.6:r.edited?1.7:1.1} vector-effect="non-scaling-stroke"/>{/if}
                 {#if r.pts.length>=3&&cam.scale<1.3&&!selected}
                   <circle cx={c[0]} cy={c[1]} r={cam.scale*2.8} fill="#78eacb" stroke="#182833" stroke-width="1" vector-effect="non-scaling-stroke"/>
                   {#if showCorners&&cam.scale<.45}{#each r.pts as p}<circle cx={p[0]} cy={p[1]} r={cam.scale*2.4} fill="#9ceee4" stroke="#28444d" vector-effect="non-scaling-stroke" stroke-width=".8"/>{/each}{/if}
@@ -630,13 +653,14 @@
         </div>
         <div class="map-footer"><div class="scale"><i style:width={scaleMeters/cam.scale+'px'}></i>{scaleMeters} m</div><span>{hoverBlock?.id??activeBlock?.id??''} {hoverStreet?.name??hoverRef?.label??currentGrid?.label??'—'} {hover?' · X '+round(hover[0],1)+' · Z '+round(hover[1],1):''}</span><span>{prefer1988?'1988 priority · 1993 elsewhere':earlier?'1993 + 1988 companion':'Original 1993 aerial'}</span></div>
       </div>
-      <div class="legend"><span><i class="block-key"></i> Approx. street blocks, not legal boundaries</span><span><i class="teal"></i> Existing footprints</span><span><i class="orange"></i> Your drafts</span><span>Amber dashed: 1988 reference</span>{#if showLinz||showAddresses}<span class="linz-credit"><i class="linz-key"></i><a href="https://data.linz.govt.nz/" target="_blank" rel="noreferrer">LINZ · modern reference (CC BY 4.0)</a></span>{/if}{#if routeYear!=='none'}<span>Coloured: historical route drafts</span>{/if}</div>
+      <div class="legend"><span><i class="block-key"></i> Approx. street blocks, not legal boundaries</span><span><i class="teal"></i> Existing footprints</span><span><i class="orange"></i> Your drafts</span>{#if showCrossings}<span><i class="crossing-key"></i> Centreline crossing (review)</span>{/if}<span>Amber dashed: 1988 reference</span>{#if showLinz||showAddresses}<span class="linz-credit"><i class="linz-key"></i><a href="https://data.linz.govt.nz/" target="_blank" rel="noreferrer">LINZ · modern reference (CC BY 4.0)</a></span>{/if}{#if routeYear!=='none'}<span>Coloured: historical route drafts</span>{/if}</div>
     </section>
 
     <aside aria-label="Building survey details">
       <div class="sidebar-header">
         <h2>Buildings</h2><span>{catalogue.length} existing · {drafts.length} drafts</span>
       </div>
+      <div class="review-banner"><b>{crossingReview.size} possible street crossings</b><p>Check both the street trace and footprint against the aerial or modern Mapbox reference before changing placement.</p><button class:active={scope==='crossings'} onclick={()=>{scope=scope==='crossings'?'all':'crossings';query='';showCrossings=true;showStreets=true;showBuildings=true;}}> {scope==='crossings'?'Show all buildings':'Review crossings'}</button></div>
       <div class="tools"><button class="primary" onclick={()=>startNew('draw')}>+ Trace building</button><button onclick={()=>startNew('pin')}>+ Mark pin</button></div>
       {#if activeReference||activeAddress}
         <section class="detail modern-detail">
@@ -660,6 +684,7 @@
                 <label class="check-inline"><input type="checkbox" bind:checked={snapLinz} disabled={!references.length}/> Snap corners to modern LINZ roofs</label>
                 <p class="note">Angle clockwise from game east, modulo 180°. Drag square corners, the centre +, or the rotation handle.</p>
               {:else}<button onclick={undoOutline} disabled={!undoStack.length}>Undo position</button>{/if}
+              {@render alignmentDetails()}
               {#if !outlineValid}<p class="reference-error">Outline crosses itself; correct before saving.</p>{/if}
             </div>
           {/if}
@@ -688,6 +713,7 @@
           <div class="coords"><span>Legacy grid <b>{chosen.grid}</b></span><span>Centre X <b>{round(currentPoint[0])} m</b></span><span>Centre Z <b>{round(currentPoint[1])} m</b></span><span>Height <b>{chosen.height??'Unknown'}{chosen.height?' m':''}</b></span><span>Area <b>{chosen.pts.length===1?'Pin':Math.round(polygonArea(chosen.pts))+' m²'}</b></span><span>Original aerial px <b>{worldToPixel(...currentPoint).map(p=>round(p,1)).join(', ')}</b></span><span>Reference <b>{chosen.geometry==='roof'?'Roof':chosen.geometry==='pin'?'Pin':'Base'}</b></span></div>
           {#if outlineMetrics}<div class="coords"><span>Length × width <b>{round(outlineMetrics.length,1)} × {round(outlineMetrics.width,1)} m</b></span><span>Axis angle <b>{round(outlineMetrics.rotation,1)}°</b></span><span>Longitude <b>{round(coordinates[0],6)}</b></span><span>Latitude <b>{round(coordinates[1],6)}</b></span></div>{/if}
           {#if nearbyAddresses.length}<div class="nearby"><small>Nearby modern addresses</small>{#each nearbyAddresses as a (a.id)}<button onclick={()=>useAddress(a)}>{a.label} <small>{a.inside?'inside outline':Math.round(a.distance)+' m'}</small></button>{/each}</div>{/if}
+          {@render alignmentDetails()}
           {#if chosen.notes}<p class="note">{chosen.notes}</p>{/if}
           {#if chosen.lean>0}<p class="note">Existing trace includes estimated roof lean correction of {chosen.lean} m.</p>{/if}
           <div class="tools"><button class="primary" onclick={()=>{edit(chosen);fit(footprintBounds(chosen.pts),38);}}>Edit footprint</button><button onclick={()=>edit(chosen,true)}>Redraw</button></div>
@@ -710,12 +736,12 @@
       <section class="catalogue">
         <div class="search"><input bind:this={listSearch} bind:value={query} oninput={()=>{scope='all';}} placeholder="Find building, street or address" aria-label="Find building, street or address" onkeydown={e=>{if(e.key==='Enter')findReference();}}/><button onclick={findReference} disabled={!query.trim()}>Find</button></div>
         {#if addressResults.length}<div class="nearby"><small>Modern address matches</small>{#each addressResults as a (a.id)}<button onclick={()=>{activeAddress=a;activeReference=null;showAddresses=true;viewAt(...a.point,.3);}}>{a.label}</button>{/each}</div>{/if}
-        <div class="filters"><button class:active={scope==='all'} onclick={()=>scope='all'}>All</button><button class:active={scope==='block'} onclick={()=>scope='block'} disabled={!activeBlock}>{activeBlock?.id??'Block'}</button><button class:active={scope==='cell'} onclick={()=>scope='cell'} disabled={!activeCell}>{activeCell?.label??'Grid'}</button><button class:active={scope==='drafts'} onclick={()=>scope='drafts'}>My drafts ({drafts.length})</button></div>
+        <div class="filters"><button class:active={scope==='all'} onclick={()=>scope='all'}>All</button><button class:active={scope==='block'} onclick={()=>scope='block'} disabled={!activeBlock}>{activeBlock?.id??'Block'}</button><button class:active={scope==='cell'} onclick={()=>scope='cell'} disabled={!activeCell}>{activeCell?.label??'Grid'}</button><button class:active={scope==='drafts'} onclick={()=>scope='drafts'}>My drafts ({drafts.length})</button><button class:active={scope==='crossings'} onclick={()=>{scope='crossings';showCrossings=true;}}>Crossings ({crossingReview.size})</button></div>
         <div class="result-count">{list.length} building{list.length===1?'':'s'}</div>
         <div class="building-list">
           {#each list as r (r.id)}
             <button class:selected={selectedId===r.id} class="building-item" onclick={()=>select(r)}>
-              <span class="item-ref">{r.blockId??r.grid}<small>{r.id}</small></span><span class="item-name">{r.name}<small>{r.address||r.nearStreet||r.blockName||r.grid} · {r.height?r.height+' m':'Height unknown'}{r.edited?' · Draft':''}</small></span><span class="chev">›</span>
+              <span class="item-ref">{r.blockId??r.grid}<small>{r.id}</small></span><span class="item-name">{r.name}<small>{r.address||r.nearStreet||r.blockName||r.grid} · {r.height?r.height+' m':'Height unknown'}{r.edited?' · Draft':''}{crossingReview.has(r.id)?' · Street review':''}</small></span><span class="chev">›</span>
             </button>
           {:else}<p class="note">No buildings in this view. Trace or pin a building to add it.</p>{/each}
         </div>
@@ -727,6 +753,12 @@
 </div>
 
 <style>
+  .review-banner{margin:4px 0 10px;padding:10px;border:1px solid #e7796d66;border-radius:7px;background:#78352c20;display:grid;gap:6px}
+  .review-banner b,.crossing-warning{color:#ff9c8e}.review-banner p{font-size:12px;line-height:1.4;margin:0;color:#c2ccd7}
+  .alignment-detail{margin:8px 0;padding:8px;border:1px solid #6d8da64a;border-radius:6px;display:grid;gap:5px;color:#d1e0ec}
+  .alignment-detail small{font-size:12px;line-height:1.4}.crossing-warning{display:grid;gap:4px;font-size:12px}
+  .legend .crossing-key{background:#ff887e}
+
   :global(html),:global(body){margin:0;min-height:100%;background:#0f1820;color:#e9eef2;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
   *{box-sizing:border-box}
   .survey{display:flex;flex-direction:column;height:100dvh;min-height:580px;background:#101a23;color:#e6edf4;font-size:13px}
